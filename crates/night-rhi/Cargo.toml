@@ -1,0 +1,11 @@
+[package]
+name = "night-rhi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "DarkNight 薄い自前 RHI 境界（Metal / Vulkan / WebGPU capability と Slang モジュール契約）"
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/night-core",
+    "crates/night-rhi",
+    "crates/night-graph",
+    "crates/dark-night",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Mako"]
+repository = "https://github.com/chronista-club/dark-night"
+
+[workspace.dependencies]
+club-kdl = "0.17"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive"] }
+night-core = { path = "crates/night-core" }
+night-rhi = { path = "crates/night-rhi" }
+night-graph = { path = "crates/night-graph" }

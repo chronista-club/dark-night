@@ -1,0 +1,13 @@
+[package]
+name = "night-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "DarkNight 純粋データ・計算層（SpaceBlueprint KDL・LPD8 8x8 操作卓・TimeUs 共鳴評価）"
+
+[dependencies]
+club-kdl.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
