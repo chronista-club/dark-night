@@ -1,0 +1,12 @@
+[package]
+name = "night-graph"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "DarkNight 宣言的 Render Graph（DAG トポロジ解決・リソースバリア導出）"
+
+[dependencies]
+night-rhi.workspace = true
+serde.workspace = true
+thiserror.workspace = true
