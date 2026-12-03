@@ -1,6 +1,7 @@
 //! `dark-night` — 空間演奏楽器アプリケーション配線層。
 //! Action: `mem_1ChcmjBajKJAQLnnTaUdYB`, `mem_1Che9wteBbA793MrGhNT5v`
 
+pub mod burst_bridge;
 pub mod lnx_bridge;
 
 use std::fs::File;
@@ -10,7 +11,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use night_core::{
     ControlSurfaceState, EvaluatedSpaceFrame, Lpd8Knob, Lpd8Pad, ResonanceInput, SpaceBlueprint,
-    TimeUs, derive_bunker_uniforms, evaluate_space,
+    TimeUs, evaluate_space,
 };
 use night_graph::{CompiledGraph, build_default_bunker_graph};
 
@@ -29,6 +30,7 @@ pub enum LiveKeyCommand {
     Camera4,
     ToggleBlackout,
     TriggerFlash,
+    SendCue,
     ReleaseOverrides,
     MainIntensityUp,
     MainIntensityDown,
@@ -52,6 +54,7 @@ pub fn apply_live_key_command(surface: &mut ControlSurfaceState, cmd: LiveKeyCom
         LiveKeyCommand::Camera4 => surface.hit_pad(Lpd8Pad::Camera4, now),
         LiveKeyCommand::ToggleBlackout => surface.hit_pad(Lpd8Pad::Blackout, now),
         LiveKeyCommand::TriggerFlash => surface.hit_pad(Lpd8Pad::Flash, now),
+        LiveKeyCommand::SendCue => surface.hit_pad(Lpd8Pad::SendCue, now),
         LiveKeyCommand::ReleaseOverrides => surface.hit_pad(Lpd8Pad::ReleaseOverrides, now),
         LiveKeyCommand::MainIntensityUp => {
             surface.nudge_knob(Lpd8Knob::CeilingIntensity, KNOB_STEP)
@@ -118,6 +121,7 @@ pub fn render_bunker_png(
     surface: &ControlSurfaceState,
     resonance: &ResonanceInput,
 ) -> Result<()> {
+    use night_core::derive_bunker_uniforms;
     use night_rhi::metal::MetalBunkerRenderer;
 
     let raw = std::fs::read_to_string(club_path)

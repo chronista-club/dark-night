@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -55,6 +56,14 @@ struct Cli {
     /// Optional K4 floor reflection override (0.0..=1.0)
     #[arg(long)]
     floor_reflection: Option<f64>,
+
+    /// floor-burst QUIC server address for live TimeUs resonance
+    #[arg(long, default_value = "127.0.0.1:7880")]
+    burst: SocketAddr,
+
+    /// Run standalone without connecting to floor-burst
+    #[arg(long)]
+    no_burst: bool,
 }
 
 fn configure_initial_surface(cli: &Cli) -> ControlSurfaceState {
@@ -86,10 +95,13 @@ mod macos_window {
     use std::time::Instant;
 
     use anyhow::{Context, Result};
+    use dark_night::burst_bridge::{
+        BurstBridgeHandle, BurstUiNotification, spawn_floor_burst_bridge,
+    };
     use dark_night::lnx_bridge::{BridgeUiNotification, LnxBridgeHandle, spawn_lnx_lpd8_bridge};
     use dark_night::{LiveKeyCommand, apply_live_key_command};
     use night_core::{
-        ControlSurfaceState, Lpd8InputEvent, Lpd8Knob, ResonanceInput, SpaceBlueprint, TimeUs,
+        ControlSurfaceState, Lpd8InputEvent, Lpd8Knob, SpaceBlueprint, TimeUs,
         derive_bunker_uniforms, derive_logical_pad_colors,
     };
     use night_rhi::metal::{MetalBunkerRenderer, MetalWindowSurface};
@@ -103,12 +115,21 @@ mod macos_window {
 
     use super::Cli;
 
+    #[derive(Clone, Debug)]
+    enum LiveAppEvent {
+        Lnx(BridgeUiNotification),
+        Burst(BurstUiNotification),
+    }
+
     struct BunkerLiveApp {
         blueprint: SpaceBlueprint,
         renderer: MetalBunkerRenderer,
         surface_state: ControlSurfaceState,
         lnx_bridge: LnxBridgeHandle,
+        burst_bridge: BurstBridgeHandle,
         lpd8_connected: bool,
+        burst_connected: bool,
+        burst_disabled: bool,
         boot_instant: Instant,
         init_width: u32,
         init_height: u32,
@@ -126,9 +147,10 @@ mod macos_window {
             TimeUs(us)
         }
 
-        fn sync_leds_and_hud(&self) {
+        fn sync_bridges_and_hud(&self) {
             self.lnx_bridge
                 .set_pad_colors(derive_logical_pad_colors(&self.surface_state));
+            self.burst_bridge.publish_surface(&self.surface_state);
             if let Some(win) = &self.window {
                 win.set_title(&self.format_hud_title());
                 win.request_redraw();
@@ -159,19 +181,26 @@ mod macos_window {
             } else {
                 "LPD8:wait"
             };
+            let burst_badge = if self.burst_disabled {
+                "Burst:off"
+            } else if self.burst_connected {
+                "Burst:live"
+            } else {
+                "Burst:wait"
+            };
             let state_badge = if self.surface_state.blackout {
                 " [BLACKOUT]"
             } else {
                 ""
             };
             format!(
-                "DarkNight [{}] — {} | Cam: {} | Main: {}% | Dens: {}% | Accent: {}% | Floor: {}%{}",
-                lpd_badge, self.blueprint.name, cam_id, k1, k2, k3, k4, state_badge
+                "DarkNight [{} | {}] — {} | Cam: {} | Main: {}% | Dens: {}% | Accent: {}% | Floor: {}%{}",
+                lpd_badge, burst_badge, self.blueprint.name, cam_id, k1, k2, k3, k4, state_badge
             )
         }
     }
 
-    impl ApplicationHandler<BridgeUiNotification> for BunkerLiveApp {
+    impl ApplicationHandler<LiveAppEvent> for BunkerLiveApp {
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
             if self.window.is_some() {
                 return;
@@ -220,26 +249,47 @@ mod macos_window {
             self.window = Some(win);
         }
 
-        fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: BridgeUiNotification) {
+        fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: LiveAppEvent) {
             match event {
-                BridgeUiNotification::Connected => {
+                LiveAppEvent::Lnx(BridgeUiNotification::Connected) => {
                     self.lpd8_connected = true;
-                    self.sync_leds_and_hud();
+                    self.sync_bridges_and_hud();
                 }
-                BridgeUiNotification::Disconnected => {
+                LiveAppEvent::Lnx(BridgeUiNotification::Disconnected) => {
                     self.lpd8_connected = false;
                     if let Some(win) = &self.window {
                         win.set_title(&self.format_hud_title());
                     }
                 }
-                BridgeUiNotification::Input(Lpd8InputEvent::Knob { knob, normalized }) => {
+                LiveAppEvent::Lnx(BridgeUiNotification::Input(Lpd8InputEvent::Knob {
+                    knob,
+                    normalized,
+                })) => {
                     self.surface_state.turn_knob(knob, normalized);
-                    self.sync_leds_and_hud();
+                    self.sync_bridges_and_hud();
                 }
-                BridgeUiNotification::Input(Lpd8InputEvent::Pad(pad)) => {
-                    let now = self.now_us();
-                    self.surface_state.hit_pad(pad, now);
-                    self.sync_leds_and_hud();
+                LiveAppEvent::Lnx(BridgeUiNotification::Input(Lpd8InputEvent::Pad(pad))) => {
+                    let playhead = self.burst_bridge.playhead_at(self.now_us());
+                    self.surface_state.hit_pad(pad, playhead);
+                    self.sync_bridges_and_hud();
+                }
+                LiveAppEvent::Burst(BurstUiNotification::Connected) => {
+                    self.burst_connected = true;
+                    if let Some(win) = &self.window {
+                        win.set_title(&self.format_hud_title());
+                        win.request_redraw();
+                    }
+                }
+                LiveAppEvent::Burst(BurstUiNotification::Disconnected) => {
+                    self.burst_connected = false;
+                    if let Some(win) = &self.window {
+                        win.set_title(&self.format_hud_title());
+                    }
+                }
+                LiveAppEvent::Burst(BurstUiNotification::SignalTick) => {
+                    if let Some(win) = &self.window {
+                        win.request_redraw();
+                    }
                 }
             }
         }
@@ -277,6 +327,7 @@ mod macos_window {
                         PhysicalKey::Code(KeyCode::Space | KeyCode::KeyF) => {
                             Some(LiveKeyCommand::TriggerFlash)
                         }
+                        PhysicalKey::Code(KeyCode::KeyC) => Some(LiveKeyCommand::SendCue),
                         PhysicalKey::Code(KeyCode::KeyR) => Some(LiveKeyCommand::ReleaseOverrides),
                         PhysicalKey::Code(KeyCode::ArrowUp) => {
                             Some(LiveKeyCommand::MainIntensityUp)
@@ -307,20 +358,16 @@ mod macos_window {
                         _ => None,
                     };
                     if let Some(c) = cmd {
-                        let now = self.now_us();
-                        apply_live_key_command(&mut self.surface_state, c, now);
-                        self.sync_leds_and_hud();
+                        let playhead = self.burst_bridge.playhead_at(self.now_us());
+                        apply_live_key_command(&mut self.surface_state, c, playhead);
+                        self.sync_bridges_and_hud();
                     }
                 }
                 WindowEvent::RedrawRequested => {
                     if let (Some(win), Some(ms)) = (&self.window, &self.metal_surface) {
                         let size = win.inner_size();
                         let now = self.now_us();
-                        let resonance = ResonanceInput {
-                            time_origin_us: TimeUs(0),
-                            playhead_time_us: now,
-                            ..Default::default()
-                        };
+                        let resonance = self.burst_bridge.sample_resonance(now);
                         let aspect = (size.width.max(1) as f32) / (size.height.max(1) as f32);
                         let u = derive_bunker_uniforms(
                             &self.blueprint,
@@ -357,27 +404,45 @@ mod macos_window {
         .context("failed to initialize MetalBunkerRenderer")?;
 
         println!(
-            "DarkNight Live EDR Window on '{}' | Controls: [1-4] Camera, [↑↓] Main Grid, [←→] Density, [[/]] Accent, [-/=] Floor Refl, [B] Blackout, [Space] Flash, [R] Auto Release",
+            "DarkNight Live EDR Window on '{}' | Controls: [1-4] Camera, [↑↓] Main Grid, [←→] Density, [[/]] Accent, [-/=] Floor Refl, [B] Blackout, [Space] Flash, [C] Send Cue, [R] Auto Release",
             renderer.device_name()
         );
 
-        let event_loop = EventLoop::<BridgeUiNotification>::with_user_event()
+        let event_loop = EventLoop::<LiveAppEvent>::with_user_event()
             .build()
             .context("failed to create winit EventLoop")?;
         event_loop.set_control_flow(ControlFlow::Poll);
-        let proxy = event_loop.create_proxy();
+        let boot_instant = Instant::now();
+        let proxy_lnx = event_loop.create_proxy();
         let initial_leds = derive_logical_pad_colors(&surface);
         let lnx_bridge = spawn_lnx_lpd8_bridge(initial_leds, move |ev| {
-            let _ = proxy.send_event(ev);
+            let _ = proxy_lnx.send_event(LiveAppEvent::Lnx(ev));
         });
+        let burst_bridge = if cli.no_burst {
+            BurstBridgeHandle::disabled(surface.clone())
+        } else {
+            let proxy_burst = event_loop.create_proxy();
+            spawn_floor_burst_bridge(
+                cli.burst,
+                blueprint.clone(),
+                surface.clone(),
+                boot_instant,
+                move |ev| {
+                    let _ = proxy_burst.send_event(LiveAppEvent::Burst(ev));
+                },
+            )
+        };
 
         let mut app = BunkerLiveApp {
             blueprint,
             renderer,
             surface_state: surface,
             lnx_bridge,
+            burst_bridge,
             lpd8_connected: false,
-            boot_instant: Instant::now(),
+            burst_connected: false,
+            burst_disabled: cli.no_burst,
+            boot_instant,
             init_width: cli.width,
             init_height: cli.height,
             window: None,
@@ -430,6 +495,8 @@ fn main() -> Result<()> {
             &cli.dump_frame,
             cli.width,
             cli.height,
+            cli.burst,
+            cli.no_burst,
             &surface,
         );
         println!(

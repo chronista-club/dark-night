@@ -55,8 +55,8 @@
 
 ### REQ-M2A-004: ライブウィンドウでの実機 LPD8 mk2 演奏と LED 同期
 **Acceptance Criteria:**
-- [ ] `cargo run --release -p dark-night` 起動中、`lnx` 経由で LPD8 mk2 の 8 ノブ・8 パッドを操作するとリアルタイムに地下要塞の光・色・床反射・カメラが変化し、実機パッドの RGB LED も状態に追従する（実機確認待ち）。
+- [x] `cargo run --release -p dark-night` 起動中、`lnx` 経由で LPD8 mk2 の 8 ノブ・8 パッドを操作するとリアルタイムに地下要塞の光・色・床反射・カメラが変化し、実機パッドの RGB LED も状態に追従する（実機確認完了 `mem_1CheEjktMSxYknKkXdCde6`）。
 
 ## Status log
 
-- 2026-12-03: M2-a 初版 Draft 作成（`mem_1CheETqBNExNC8FsQCiWfi` に基づく `lnx` 一本道 LPD8 ブリッジ仕様）。
+- 2026-12-03: M2-a 初版作成・実機 `AKAI LPD8 mk2` × `lnx` 動作確認完了（`mem_1CheETqBNExNC8FsQCiWfi`, `mem_1CheEjktMSxYknKkXdCde6`）。

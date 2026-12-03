@@ -205,8 +205,12 @@ pub fn derive_bunker_uniforms(
     let flash_boost = surface
         .last_flash_at
         .map(|at| {
-            let age = playhead.delta_sec_from(at).max(0.0);
-            safe_f32(2.2 * (-age * 5.0).exp(), 0.0)
+            let raw_age = playhead.delta_sec_from(at);
+            if raw_age.is_finite() && raw_age >= 0.0 {
+                safe_f32(2.2 * (-raw_age * 5.0).exp(), 0.0)
+            } else {
+                0.0
+            }
         })
         .unwrap_or(0.0);
 
