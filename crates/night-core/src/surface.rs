@@ -10,12 +10,18 @@ use crate::TimeUs;
 pub enum Lpd8Knob {
     CeilingIntensity = 0,
     GridDensity = 1,
-    SilhouetteBacklight = 2,
-    FogDensity = 3,
+    AccentMix = 2,
+    FloorReflection = 3,
     ColorTemperature = 4,
     CameraOrbit = 5,
     ResonanceBlend = 6,
     MasterDimmer = 7,
+}
+
+#[allow(non_upper_case_globals)]
+impl Lpd8Knob {
+    pub const SilhouetteBacklight: Self = Self::AccentMix;
+    pub const FogDensity: Self = Self::FloorReflection;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -51,8 +57,8 @@ impl KnobChannel {
 pub(crate) const DEFAULT_KNOB_VALUES: [f64; 8] = [
     0.75, // K1: CeilingIntensity
     1.00, // K2: GridDensity
-    0.70, // K3: SilhouetteBacklight
-    0.35, // K4: FogDensity
+    0.70, // K3: AccentMix (legacy alias: SilhouetteBacklight)
+    0.35, // K4: FloorReflection (legacy alias: FogDensity)
     0.35, // K5: ColorTemperature
     0.25, // K6: CameraOrbit
     0.70, // K7: ResonanceBlend (Master sensitivity — preserved across ReleaseOverrides)
@@ -116,6 +122,17 @@ impl ControlSurfaceState {
             overridden: true,
             released_from: None,
         };
+    }
+
+    pub fn nudge_knob(&mut self, knob: Lpd8Knob, delta: f64) {
+        let idx = knob as usize;
+        let current = if self.knobs[idx].value.is_finite() {
+            self.knobs[idx].value.clamp(0.0, 1.0)
+        } else {
+            DEFAULT_KNOB_VALUES[idx]
+        };
+        let step = if delta.is_finite() { delta } else { 0.0 };
+        self.turn_knob(knob, (current + step).clamp(0.0, 1.0));
     }
 
     pub fn hit_pad(&mut self, pad: Lpd8Pad, at: TimeUs) {

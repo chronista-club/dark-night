@@ -123,3 +123,4 @@ flowchart TB
 ## Status log
 
 - 2026-12-02: M0 初版 Draft 作成（Pure Rust Workspace + Thin RHI + Render Graph + Slang + LPD8 `8×8` アーキテクチャを策定）。
+- 2026-12-03: M1（design 02）にて `K3` を `AccentMix`（後方互換別名 `SilhouetteBacklight`）、`K4` を `FloorReflection`（後方互換別名 `FogDensity`）へ洗練。

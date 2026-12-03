@@ -32,11 +32,11 @@ fn req_dn_001_parses_origin_bunker_kdl_with_hdr_grid_and_slang_modules() {
         .find(|e| e.id == "ceiling-light-grid")
         .expect("ceiling-light-grid entity");
     let grid = ceiling.grid.as_ref().expect("ceiling grid spec");
-    assert_eq!(grid.rows, 12);
+    assert_eq!(grid.rows, 14);
     assert_eq!(grid.cols, 8);
     assert_eq!(
         ceiling.shader.slang_path.as_deref(),
-        Some("shaders/ceiling_grid.slang")
+        Some("shaders/bunker_scene.slang")
     );
     assert!((ceiling.shader.hdr_nits - 1200.0).abs() < 1e-6);
     assert_eq!(ceiling.bind_slot.as_deref(), Some("ceiling"));

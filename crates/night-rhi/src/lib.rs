@@ -1,8 +1,14 @@
 //! `night-rhi` — 表現の自由度・拡張性に天井を作らない薄い自前 RHI 境界。
 //! Action: `mem_1ChcmjBajKJAQLnnTaUdYB`
 
+#[cfg(target_os = "macos")]
+pub mod metal;
+pub mod slang;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+pub use slang::compile_slang_file;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BackendApi {
@@ -139,6 +145,10 @@ pub enum RhiError {
         backend: BackendApi,
         feature: &'static str,
     },
+    #[error("slang compilation failed for '{path}': {details}")]
+    SlangCompileFailed { path: String, details: String },
+    #[error("native backend error: {0}")]
+    BackendError(String),
 }
 
 pub fn native_shader_target(backend: BackendApi) -> Result<ShaderTarget, RhiError> {

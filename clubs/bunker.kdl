@@ -2,57 +2,60 @@
 // Dedicated to Sir Michael Caine (2026-12-02)
 // "Do not go gentle into that good night, / Rage, rage against the dying of the light."
 //
-// 原風景: 無機質なコンクリートの深い闇 × 天井一面を埋め尽くす白い HDR 発光グリッド × 強烈なシルエット
+// 原風景: 無機質なコンクリートの深い闇 × メイン2色＋少なめアクセント3種の天井HDR発光グリッド × 床への映り込みとシルエット
 
 club "dark-night-bunker" owner="chronista" {
     ambient color="#020305" fog-density=0.035 fog-anisotropy=0.72
 
-    camera "wide" pos="0.0, 2.2, 12.0" target="0.0, 2.0, -4.0" fov=52.0 orbit-speed=0.03
-    camera "low-grid" pos="0.0, 0.65, 7.5" target="0.0, 4.2, -3.0" fov=62.0 orbit-speed=0.01
-    camera "silhouette" pos="0.0, 1.65, 5.2" target="0.0, 1.65, -4.5" fov=38.0 orbit-speed=0.0
-    camera "closeup" pos="-1.8, 1.8, 3.0" target="0.0, 1.6, -2.5" fov=34.0 orbit-speed=0.05
+    camera "wide" pos="0.0, 1.85, 11.5" target="0.0, 1.9, -4.0" fov=54.0 orbit-speed=0.03
+    camera "low-grid" pos="0.0, 0.58, 8.2" target="0.0, 3.1, -3.5" fov=64.0 orbit-speed=0.01
+    camera "silhouette" pos="0.0, 1.45, 5.8" target="0.0, 1.45, -4.5" fov=40.0 orbit-speed=0.0
+    camera "closeup" pos="-2.2, 1.55, 4.2" target="0.0, 1.5, -3.2" fov=42.0 orbit-speed=0.04
 
     entity "bunker-floor" {
         model primitive="box" size="28.0, 0.2, 36.0"
         transform pos="0.0, -0.1, -2.0" rot="0.0, 0.0, 0.0" scale="1.0, 1.0, 1.0"
-        shader kind="wet-concrete" slang="shaders/bunker_concrete.slang" metal="shaders/floor_grid.metal" base-color="#090b0f" hdr-nits=40.0
+        shader kind="wet-concrete" slang="shaders/bunker_scene.slang" metal="shaders/floor_grid.metal" base-color="#090b0f" hdr-nits=40.0
         bind slot="floor"
     }
 
     entity "ceiling-light-grid" {
-        model primitive="ceiling-grid" size="22.0, 0.08, 30.0"
-        grid rows=12 cols=8 gap=0.18
+        model primitive="ceiling-grid" size="18.0, 0.08, 32.0"
+        grid rows=14 cols=8 gap=0.16 seed=42 accent-ratio=0.10 {
+            main "#f4f7ff" "#b8d2ff"
+            accent "#ff9f2e" "#2ee6ff" "#ff3b5c"
+        }
         transform pos="0.0, 4.6, -2.0" rot="0.0, 0.0, 0.0" scale="1.0, 1.0, 1.0"
-        shader kind="hdr-light-grid" slang="shaders/ceiling_grid.slang" metal="shaders/holo_core.metal" base-color="#f4f7ff" hdr-nits=1200.0
+        shader kind="hdr-light-grid" slang="shaders/bunker_scene.slang" metal="shaders/holo_core.metal" base-color="#f4f7ff" hdr-nits=1200.0
         light kind="area-rect" intensity=4.5
         bind slot="ceiling"
     }
 
     entity "concrete-pillars-left" {
         model primitive="box" size="0.9, 4.6, 0.9"
-        transform pos="-8.5, 2.3, -4.0" rot="0.0, 0.0, 0.0" scale="1.0, 1.0, 1.0"
-        shader kind="brutalist-concrete" slang="shaders/bunker_concrete.slang" base-color="#0c0f14" hdr-nits=30.0
+        transform pos="-8.2, 2.3, -4.0" rot="0.0, 0.0, 0.0" scale="1.0, 1.0, 1.0"
+        shader kind="brutalist-concrete" slang="shaders/bunker_scene.slang" base-color="#0c0f14" hdr-nits=30.0
         bind slot="architecture"
     }
 
     entity "concrete-pillars-right" {
         model primitive="box" size="0.9, 4.6, 0.9"
-        transform pos="8.5, 2.3, -4.0" rot="0.0, 0.0, 0.0" scale="1.0, 1.0, 1.0"
-        shader kind="brutalist-concrete" slang="shaders/bunker_concrete.slang" base-color="#0c0f14" hdr-nits=30.0
+        transform pos="8.2, 2.3, -4.0" rot="0.0, 0.0, 0.0" scale="1.0, 1.0, 1.0"
+        shader kind="brutalist-concrete" slang="shaders/bunker_scene.slang" base-color="#0c0f14" hdr-nits=30.0
         bind slot="architecture"
     }
 
     entity "silhouette-monolith" {
-        model primitive="box" size="3.2, 2.1, 1.1"
+        model primitive="box" size="3.0, 2.1, 1.0"
         transform pos="0.0, 1.05, -4.5" rot="0.0, 0.0, 0.0" scale="1.0, 1.0, 1.0"
-        shader kind="obsidian-matte" slang="shaders/silhouette_matte.slang" base-color="#040507" hdr-nits=15.0
+        shader kind="obsidian-matte" slang="shaders/bunker_scene.slang" base-color="#040507" hdr-nits=15.0
         bind slot="stage"
     }
 
     entity "horizon-backlight" {
         model primitive="plane" size="18.0, 0.35, 0.1"
-        transform pos="0.0, 1.4, -14.0" rot="0.0, 0.0, 0.0" scale="1.0, 1.0, 1.0"
-        shader kind="emissive-slit" slang="shaders/backlight_slit.slang" base-color="#dbeafe" hdr-nits=900.0
+        transform pos="0.0, 1.35, -14.5" rot="0.0, 0.0, 0.0" scale="1.0, 1.0, 1.0"
+        shader kind="emissive-slit" slang="shaders/bunker_scene.slang" base-color="#dbeafe" hdr-nits=900.0
         light kind="spot" intensity=3.2
         bind slot="silhouette"
     }
