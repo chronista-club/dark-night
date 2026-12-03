@@ -326,8 +326,42 @@ impl MetalBunkerRenderer {
         scene_rig_bytes: &[u8; RIG_BUFFER_LEN],
         bloom_intensity: f32,
     ) -> Result<Vec<u8>, RhiError> {
+        let mut pixels = Vec::new();
+        self.render_rgba8_frame_with_rig_into(
+            width,
+            height,
+            scene_uniform_bytes,
+            scene_rig_bytes,
+            bloom_intensity,
+            &mut pixels,
+        )?;
+        Ok(pixels)
+    }
+
+    pub fn render_rgba8_frame_with_rig_into(
+        &mut self,
+        width: u32,
+        height: u32,
+        scene_uniform_bytes: &[u8; 256],
+        scene_rig_bytes: &[u8; RIG_BUFFER_LEN],
+        bloom_intensity: f32,
+        out_pixels: &mut Vec<u8>,
+    ) -> Result<(), RhiError> {
+        const MAX_METAL_TEX_DIM: u32 = 16_384;
         let w = width.max(1);
         let h = height.max(1);
+        if w > MAX_METAL_TEX_DIM || h > MAX_METAL_TEX_DIM {
+            return Err(RhiError::BackendError(format!(
+                "requested frame size {w}x{h} exceeds Metal 2D texture limit ({MAX_METAL_TEX_DIM})"
+            )));
+        }
+        let bytes_per_row = (w as usize)
+            .checked_mul(4)
+            .ok_or_else(|| RhiError::BackendError("frame row byte size overflow".to_string()))?;
+        let total_bytes = bytes_per_row
+            .checked_mul(h as usize)
+            .ok_or_else(|| RhiError::BackendError("frame buffer byte size overflow".to_string()))?;
+
         let hdr_tex = self.ensure_hdr_scene_texture(w, h)?;
         let out_tex = self.ensure_sdr_readback_texture(w, h)?;
 
@@ -354,8 +388,7 @@ impl MetalBunkerRenderer {
             Ok::<(), RhiError>(())
         })?;
 
-        let bytes_per_row = (w as usize) * 4;
-        let mut pixels = vec![0u8; bytes_per_row * (h as usize)];
+        out_pixels.resize(total_bytes, 0u8);
         let region = MTLRegion {
             origin: MTLOrigin { x: 0, y: 0, z: 0 },
             size: MTLSize {
@@ -364,11 +397,11 @@ impl MetalBunkerRenderer {
                 depth: 1,
             },
         };
-        let dst_ptr = NonNull::new(pixels.as_mut_ptr() as *mut c_void).unwrap();
+        let dst_ptr = NonNull::new(out_pixels.as_mut_ptr() as *mut c_void).unwrap();
         unsafe {
             out_tex.getBytes_bytesPerRow_fromRegion_mipmapLevel(dst_ptr, bytes_per_row, region, 0);
         }
-        Ok(pixels)
+        Ok(())
     }
 
     /// # Safety

@@ -53,7 +53,7 @@ KDL v2 形式の `story.kdl` で「どの時間帯にどの `.luau` パターン
 
 ### REQ-M3B-004: 実機ライブウィンドウでの Story 再生・ホットリロード・キャプチャ確認
 **Acceptance Criteria:**
-- [ ] `cargo run --release -p dark-night` 起動中、`P` キーで `stories/bunker_session.kdl` の自動展開が走り、上から LPD8 で Partial Override でき、`G` キーで手弾き操作をキャプチャ保存してそのままループ再生できる（実機確認待ち）。
+- [x] `cargo run --release -p dark-night` 起動中、`P` キーで `stories/bunker_session.kdl` の自動展開が走り、上から LPD8 で Partial Override でき、`G` キーで手弾き操作をキャプチャ保存してそのままループ再生できる（`mem_1CheeeRvF26yr1QkZQp3TF` にて実機確認完了）。
 
 ## Status log
 

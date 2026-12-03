@@ -84,6 +84,18 @@ struct Cli {
     /// Output path for live LPD8 performance capture ([G] key)
     #[arg(long, default_value = "stories/captured_latest.kdl")]
     capture_out: PathBuf,
+
+    /// Render the active story.kdl deterministically on Metal GPU to an H.264 MP4 file and exit
+    #[arg(long)]
+    record: Option<PathBuf>,
+
+    /// Frame rate for --record video export
+    #[arg(long, default_value_t = 60)]
+    fps: u32,
+
+    /// Optional duration override in seconds for --record (defaults to story duration)
+    #[arg(long)]
+    record_duration: Option<f64>,
 }
 
 fn configure_initial_surface(cli: &Cli) -> ControlSurfaceState {
@@ -696,6 +708,33 @@ fn main() -> Result<()> {
 
     #[cfg(target_os = "macos")]
     {
+        if let Some(out_mp4) = &cli.record {
+            let stats = dark_night::video_export::export_story_mp4(
+                &dark_night::video_export::VideoExportConfig {
+                    club_path: cli.club.clone(),
+                    shaders_dir: cli.shaders_dir.clone(),
+                    patterns_dir: cli.patterns_dir.clone(),
+                    initial_pattern: cli.pattern.clone(),
+                    story_path: cli.story.clone(),
+                    out_mp4: out_mp4.clone(),
+                    width: cli.width,
+                    height: cli.height,
+                    fps: cli.fps,
+                    duration_override_sec: cli.record_duration,
+                    initial_surface: surface,
+                },
+            )?;
+            println!(
+                "Saved Metal GPU MP4 video: {} ({}x{} @ {}fps, {:.1}s, {} frames)",
+                out_mp4.display(),
+                stats.width,
+                stats.height,
+                stats.fps,
+                stats.duration_sec,
+                stats.rendered_frames
+            );
+            return Ok(());
+        }
         if let Some(out_png) = &cli.dump_frame {
             if let Some(pat_query) = &cli.pattern {
                 let mut bank = night_script::PatternBank::load_dir(&cli.patterns_dir)?;
@@ -741,6 +780,9 @@ fn main() -> Result<()> {
             &cli.story,
             cli.autoplay,
             &cli.capture_out,
+            &cli.record,
+            cli.fps,
+            cli.record_duration,
             &surface,
         );
         println!(

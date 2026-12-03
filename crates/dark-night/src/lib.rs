@@ -4,6 +4,7 @@
 pub mod burst_bridge;
 pub mod lnx_bridge;
 pub mod story_session;
+pub mod video_export;
 
 use std::fs::File;
 use std::io::BufWriter;

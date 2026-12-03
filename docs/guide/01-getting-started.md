@@ -1,7 +1,7 @@
 # 01. Getting Started — DarkNight 起動・ライブ試奏・検証ガイド
 
 > **Status**: Active
-> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 02 (`docs/spec/02-bunker-metal-renderer.md`), spec 03 (`docs/spec/03-lnx-lpd8-bridge.md`), spec 04 (`docs/spec/04-floor-burst-resonance.md`), spec 05 (`docs/spec/05-luau-script-patterns.md`), spec 06 (`docs/spec/06-story-and-capture.md`)
+> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 02 (`docs/spec/02-bunker-metal-renderer.md`), spec 03 (`docs/spec/03-lnx-lpd8-bridge.md`), spec 04 (`docs/spec/04-floor-burst-resonance.md`), spec 05 (`docs/spec/05-luau-script-patterns.md`), spec 06 (`docs/spec/06-story-and-capture.md`), spec 07 (`docs/spec/07-shader-fx-and-video-export.md`)
 > **対象**: `Cargo.toml`, `clubs/bunker.kdl`, `shaders/`, `crates/dark-night`
 
 ## Overview
@@ -62,13 +62,17 @@ cargo run --release -p dark-night -- --story stories/bunker_session.kdl --autopl
 | — | `G` | LPD8 ライブキャプチャ録音 開始 / 停止（停止時に `stories/captured_latest.kdl` へ保存して即時ロード） |
 | — | `Esc` | ウィンドウを終了（LPD8 LED を消灯して `lnx` セッションを切断） |
 
-### 2. オフスクリーン GPU PNG フレーム出力
+### 2. オフスクリーン GPU PNG フレーム出力 ＆ 60fps MP4 サンプル動画書き出し
 
-任意のカメラ・ツマミ設定で Metal GPU レンダリング結果を PNG 画像として保存できる：
+任意のカメラ・ツマミ設定で Metal GPU レンダリング結果を PNG 画像として保存、または `story.kdl` を固定 60fps で H.264 MP4 動画として書き出せる（動画書き出しには `PATH` 上の `ffmpeg` を使用）：
 
 ```bash
+# 単一フレーム PNG 出力
 cargo run -p dark-night -- --dump-frame /tmp/bunker.png --width 1920 --height 1080 --camera 1
 cargo run -p dark-night -- --dump-frame /tmp/bunker-accents.png --main-intensity 0.06 --accent-mix 0.95 --floor-reflection 0.90
+
+# 32秒ショーケースストーリー（真っ暗な開幕から徐々に覚醒する構成）を 60fps MP4 動画として書き出し
+cargo run --release -p dark-night -- --story stories/showcase_32s.kdl --record recordings/showcase_32s.mp4 --fps 60
 ```
 
 ### 3. ヘッドレス構文・Render Graph 検査とテスト実行

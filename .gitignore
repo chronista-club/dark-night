@@ -1,5 +1,7 @@
 /target
 /.build
+/recordings
+*.mp4
 .DS_Store
 .vp/
 *.xcuserdata
