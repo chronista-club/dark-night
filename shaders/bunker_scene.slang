@@ -162,6 +162,27 @@ float3 evalCeilingGrid(float2 xz, out float frameMask)
         panelLinear = lerp(panelLinear, cell.xyz, cellMix);
     }
 
+    // Procedural Slang sub-panel FX driven by Luau `rig:set_custom(1..4, v)` (0.0 = identity)
+    float scanMix = clamp(gRig.customParams[0].x, 0.0, 1.0);
+    if (scanMix > 0.001)
+    {
+        float scanFreq = gRig.customParams[0].y > 0.1 ? clamp(gRig.customParams[0].y, 1.0, 32.0) : 8.0;
+        float scanPhase = gRig.customParams[0].z;
+        float louver = 0.5 + 0.5 * sin((cellUv.y * scanFreq + cellUv.x * 1.5) * 6.2831853 - scanPhase);
+        float sharpLouver = smoothstep(0.18, 0.85, louver);
+        panelLinear *= lerp(1.0, 0.10 + 1.40 * sharpLouver, scanMix);
+    }
+    float plasmaMix = clamp(gRig.customParams[0].w, 0.0, 1.0);
+    if (plasmaMix > 0.001)
+    {
+        float phase = gRig.customParams[0].z;
+        float2 pUv = cellUv * 3.4 + float2(float(col) * 0.7, float(row) * 0.5);
+        float swirl = noise2D(pUv + float2(phase * 0.35, -phase * 0.28)) * 0.65
+                    + noise2D(pUv * 2.1 - float2(phase * 0.52, phase * 0.41)) * 0.35;
+        float caustic = pow(clamp(swirl * 1.35, 0.0, 1.4), 2.2);
+        panelLinear *= lerp(1.0, 0.25 + 1.50 * caustic, plasmaMix);
+    }
+
     // Subtle distance falloff toward far perimeter of the bunker ceiling
     float edgeFade = smoothstep(halfW * 1.06, halfW * 0.86, abs(xz.x));
     return panelLinear * panelMask * diffuserProfile * edgeFade * gBunker.tintAndDimmer.xyz;
@@ -366,9 +387,19 @@ float4 fsMain(VsOut input) : SV_Target
         float fineGrain = noise2D(hitPos.xz * 28.0) * 0.6 + noise2D(hitPos.xz * 75.0) * 0.4;
         float polishVariation = 0.72 + 0.28 * smoothstep(0.25, 0.80, noise2D(hitPos.xz * 0.45 + float2(2.1, 5.7)));
 
-        // Subtle high-frequency concrete micro-grain (no wavy pool distortion!)
+        // Subtle high-frequency concrete micro-grain + optional Luau acoustic shockwave ripples (`custom 5..6`)
         float micro = (fineGrain - 0.5) * 0.0045 * gBunker.surfaceControls.y;
-        float3 floorN = normalize(float3(micro, 1.0, micro * 0.7));
+        float rippleMix = clamp(gRig.customParams[1].x, 0.0, 1.0);
+        float2 rippleTilt = float2(0.0, 0.0);
+        if (rippleMix > 0.001)
+        {
+            float2 monoOrigin = float2(gRig.rigMeta.x, gBunker.monolithBounds.w + gRig.monolithExtra.x);
+            float2 delta = hitPos.xz - monoOrigin;
+            float dist = max(length(delta), 0.05);
+            float wave = cos(dist * 3.6 - gRig.customParams[1].y) * exp(-dist * 0.085);
+            rippleTilt = (delta / dist) * (wave * 0.026 * rippleMix);
+        }
+        float3 floorN = normalize(float3(micro + rippleTilt.x, 1.0, micro * 0.7 + rippleTilt.y));
 
         float3 reflDir = reflect(rd, floorN);
         reflDir.y = max(reflDir.y, 0.025);
@@ -437,7 +468,8 @@ float4 fsMain(VsOut input) : SV_Target
         float3 nearCeil = evalCeilingGrid(hitPos.xz + hitNormal.xz * 1.3, dummy);
         float rim = pow(1.0 - clamp(dot(hitNormal, -rd), 0.0, 1.0), 3.5);
         float backRim = (hitKind == 3) ? (clamp(-hitNormal.z, 0.0, 1.0) * 0.25 + rim * 0.85) : (rim * 0.35);
-        float3 rimGlow = float3(0.60, 0.78, 1.0) * gBunker.surfaceControls.w * backRim * 0.18;
+        float monoRimBoost = (hitKind == 3) ? (1.0 + clamp(gRig.customParams[2].y, 0.0, 4.0)) : 1.0;
+        float3 rimGlow = float3(0.60, 0.78, 1.0) * gBunker.surfaceControls.w * backRim * 0.18 * monoRimBoost;
 
         color = albedo * (ambientTint * avgCeilingPower * 0.22 + nearCeil * 0.32) * verticalGrad + rimGlow;
         color *= exp(-max(closestT - 16.0, 0.0) * 0.06);
@@ -452,9 +484,10 @@ float4 fsMain(VsOut input) : SV_Target
             float slitY = gBunker.pillarAndSlit.w;
             float dy = abs(hitPos.y - slitY);
             float dx = abs(hitPos.x);
-            float slitMask = smoothstep(0.11, 0.015, dy) * smoothstep(8.5, 6.8, dx);
-            float slitHalo = exp(-dy * 3.5) * smoothstep(10.5, 3.5, dx) * 0.14;
-            float3 slitColor = float3(0.84, 0.92, 1.0) * gBunker.tintAndDimmer.xyz * gBunker.surfaceControls.w * 2.2;
+            float slitBoost = 1.0 + clamp(gRig.customParams[2].x, 0.0, 4.0);
+            float slitMask = smoothstep(0.11 * (1.0 + 0.35 * (slitBoost - 1.0)), 0.015, dy) * smoothstep(8.5, 6.8, dx);
+            float slitHalo = exp(-dy * (3.5 / sqrt(slitBoost))) * smoothstep(10.5, 3.5, dx) * 0.14 * slitBoost;
+            float3 slitColor = float3(0.84, 0.92, 1.0) * gBunker.tintAndDimmer.xyz * gBunker.surfaceControls.w * 2.2 * slitBoost;
             color = wallBase + slitColor * (slitMask + slitHalo);
         }
         else
@@ -464,8 +497,9 @@ float4 fsMain(VsOut input) : SV_Target
         color *= exp(-max(closestT - 16.0, 0.0) * 0.06);
     }
 
-    // Smooth Jittered Atmospheric Haze (zero banding, preserves deep bunker blacks)
-    float fogDensity = gBunker.camForwardFog.w;
+    // Smooth Jittered Atmospheric Haze + Optional Volumetric Laser Curtain (`custom 7..8`)
+    float laserMix = clamp(gRig.customParams[1].z, 0.0, 1.0);
+    float fogDensity = max(gBunker.camForwardFog.w, laserMix * 0.05);
     if (fogDensity > 0.0005 && gBunker.tintAndDimmer.w > 0.001)
     {
         float marchMax = min(closestT, 26.0);
@@ -475,6 +509,7 @@ float4 fsMain(VsOut input) : SV_Target
         float3 fogAccum = float3(0.0, 0.0, 0.0);
         float halfW = gBunker.gridDims.x * 0.52;
         float halfD = gBunker.gridDims.z * 0.52;
+        float sweep = gRig.customParams[1].w;
         for (int s = 0; s < kSteps; ++s)
         {
             float t = (float(s) + jitter) * dt;
@@ -485,6 +520,14 @@ float4 fsMain(VsOut input) : SV_Target
                                       * smoothstep(halfD + 3.0, halfD - 1.5, abs(sampleP.z - gBunker.gridDims.w));
                 float heightFalloff = pow(clamp(sampleP.y / ceilY, 0.0, 1.0), 1.6);
                 float3 hazeLight = ambientTint * avgCeilingPower * 0.085 * inGridFootprint * (0.25 + 0.75 * heightFalloff);
+                if (laserMix > 0.001)
+                {
+                    float tiltedX = sampleP.x + (ceilY - sampleP.y) * 0.22 * sin(sweep);
+                    float beamComb = pow(clamp(0.5 + 0.5 * cos(tiltedX * 2.35 + sweep * 1.4), 0.0, 1.0), 12.0);
+                    float depthCurtain = smoothstep(11.5, 2.0, abs(sampleP.z - gBunker.gridDims.w));
+                    float3 laserTint = lerp(float3(0.35, 0.74, 1.18), gBunker.accentColor0.xyz, 0.30) * gBunker.tintAndDimmer.xyz;
+                    hazeLight += laserTint * beamComb * depthCurtain * (0.35 + 0.65 * heightFalloff) * (1.1 + avgCeilingPower * 0.35) * laserMix * 1.15;
+                }
                 fogAccum += hazeLight * dt;
             }
         }

@@ -125,4 +125,43 @@ fn req_m1_004_renders_bunker_on_native_metal_gpu_with_floor_reflection_and_black
         pat_floor > off_floor + 3.0,
         "cell matrix pattern must reflect onto wet concrete floor (off={off_floor}, pat={pat_floor})"
     );
+
+    // 5. REQ-M3C-001: Slang customParams (scanline louvers + laser curtain + slit boost) visibly modulate GPU output!
+    let mut fx_rig = pattern_rig.clone();
+    fx_rig.set_custom_param(0, 1.0); // scanline louver intensity
+    fx_rig.set_custom_param(1, 12.0); // scanline frequency
+    fx_rig.set_custom_param(2, 1.57); // scanline phase
+    fx_rig.set_custom_param(6, 0.95); // volumetric laser curtain intensity
+    fx_rig.set_custom_param(8, 2.5); // horizon slit expansion boost
+    let (u_fx, rig_fx) = fx_rig.to_gpu_buffers(&bp, &fresh_surface, &res, aspect);
+    let mut fx_pixels = Vec::new();
+    renderer
+        .render_rgba8_frame_with_rig_into(
+            w,
+            h,
+            u_fx.as_bytes(),
+            rig_fx.as_bytes(),
+            0.45,
+            &mut fx_pixels,
+        )
+        .expect("render customParams FX frame into reusable buffer");
+    assert_eq!(fx_pixels.len(), pat_pixels.len());
+    let mean_abs_diff: f64 = pat_pixels
+        .iter()
+        .zip(&fx_pixels)
+        .map(|(&a, &b)| (f64::from(a) - f64::from(b)).abs())
+        .sum::<f64>()
+        / (pat_pixels.len() as f64);
+    assert!(
+        mean_abs_diff > 1.5,
+        "customParams FX must visibly modulate Slang scene rendering (mean_abs_diff={mean_abs_diff})"
+    );
+
+    // Oversized texture dimensions (> 16384) must return Err cleanly instead of ObjC abort
+    assert!(
+        renderer
+            .render_rgba8_frame(20_000, 180, u_pat.as_bytes(), 0.45)
+            .is_err(),
+        "oversized Metal texture dimension must return Err cleanly"
+    );
 }

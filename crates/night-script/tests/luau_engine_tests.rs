@@ -177,3 +177,139 @@ fn req_m3a_003_loads_all_bundled_patterns_cycles_selection_and_honors_lpd8_parti
     );
     assert!(released_settled.cells[0][2] > overridden_rig.cells[0][2] * 2.0);
 }
+
+#[test]
+fn req_m3c_002_expanded_patterns_drive_custom_shader_fx_and_32s_showcase_story_builds_from_dark() {
+    use night_core::{StoryPlayer, StorySpec};
+
+    let bp = bunker_blueprint();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut bank = PatternBank::load_dir(&root.join("patterns")).expect("load patterns");
+    assert!(
+        bank.len() >= 8,
+        "expected >= 8 bundled .luau patterns, got {}",
+        bank.len()
+    );
+
+    let res = ResonanceInput {
+        time_origin_us: TimeUs(0),
+        playhead_time_us: TimeUs(3_000_000),
+        energy_rms: 0.5,
+        energy_peak: 0.85,
+        pulse_bpm: Some(124.0),
+        cue_kind: None,
+        cue_at_time_us: None,
+    };
+
+    for pat_query in [
+        "05_ember_awakening",
+        "06_cyber_scanlines",
+        "07_rain_caustics",
+        "08_laser_cathedral",
+    ] {
+        assert!(
+            bank.select_by_query(pat_query),
+            "missing pattern {pat_query}"
+        );
+        let surface = ControlSurfaceState::new();
+        let rig = bank.evaluate_frame(&bp, &surface, &res);
+        assert!(bank.last_error().is_none());
+        if pat_query != "05_ember_awakening" {
+            assert!(
+                rig.custom_params.iter().any(|&v| v.abs() > 0.01),
+                "pattern {pat_query} must drive Slang custom_params"
+            );
+        }
+    }
+
+    let story_raw =
+        std::fs::read_to_string(root.join("stories/showcase_32s.kdl")).expect("read showcase_32s");
+    let spec = StorySpec::parse_kdl(&story_raw).expect("parse showcase_32s.kdl");
+    assert!(
+        (spec.duration_sec - 32.0).abs() < 1e-6,
+        "showcase_32s must be 32.0s (2x standard 16s)"
+    );
+
+    let mut surface = ControlSurfaceState::new();
+    let mut player = StoryPlayer::new(spec);
+    player.play(TimeUs(0));
+
+    // At t = 0.1s: starts in deep pitch-dark awakening (low MasterDimmer & low CeilingIntensity)
+    let out_start = player.advance(TimeUs(100_000), &bp, &mut surface);
+    if let Some(p) = &out_start.pattern_change {
+        assert!(bank.select_by_query(p));
+    }
+    let start_dimmer = surface.effective_knob_unit(Lpd8Knob::MasterDimmer);
+    let start_main = surface.effective_knob_unit(Lpd8Knob::CeilingIntensity);
+    assert!(
+        start_dimmer < 0.18 && start_main < 0.15,
+        "showcase must start very dark (dimmer={start_dimmer}, main={start_main})"
+    );
+
+    // Advance across full arc to climax at t = 24.2s -> blazing full power + Drop Flash!
+    for ms in (500..=24_200).step_by(500) {
+        let out = player.advance(TimeUs(ms * 1_000), &bp, &mut surface);
+        if let Some(p) = &out.pattern_change {
+            assert!(bank.select_by_query(p), "unknown pattern '{p}' in showcase");
+        }
+    }
+    let climax_dimmer = surface.effective_knob_unit(Lpd8Knob::MasterDimmer);
+    let climax_main = surface.effective_knob_unit(Lpd8Knob::CeilingIntensity);
+    assert!(
+        climax_dimmer > 0.90 && climax_main > 0.80,
+        "showcase climax must reach full brightness (dimmer={climax_dimmer}, main={climax_main})"
+    );
+
+    // Long-running live session (t = 600s = 10 minutes): custom_params phases must NOT freeze at 1000.0 clamp!
+    assert!(bank.select_by_query("08_laser_cathedral"));
+    let fresh = ControlSurfaceState::new();
+    let r_600a = bank.evaluate_frame(
+        &bp,
+        &fresh,
+        &ResonanceInput {
+            playhead_time_us: TimeUs(600_000_000),
+            ..res.clone()
+        },
+    );
+    let r_600b = bank.evaluate_frame(
+        &bp,
+        &fresh,
+        &ResonanceInput {
+            playhead_time_us: TimeUs(600_050_000),
+            ..res.clone()
+        },
+    );
+    let (_, buf_600a) = r_600a.to_gpu_buffers(&bp, &fresh, &res, 16.0 / 9.0);
+    let (_, buf_600b) = r_600b.to_gpu_buffers(&bp, &fresh, &res, 16.0 / 9.0);
+    assert!(
+        (buf_600a.custom_params[0][2] - buf_600b.custom_params[0][2]).abs() > 1e-3,
+        "scanline phase must keep animating past 10 minutes without clamping at 1000.0"
+    );
+
+    // Monotonic ripple progression across beat decay (t = 19.37s peak=0.95 -> t = 19.42s peak=0.30)
+    assert!(bank.select_by_query("07_rain_caustics"));
+    let r_hit = bank.evaluate_frame(
+        &bp,
+        &fresh,
+        &ResonanceInput {
+            playhead_time_us: TimeUs(19_370_000),
+            energy_peak: 0.95,
+            ..res.clone()
+        },
+    );
+    let r_decay = bank.evaluate_frame(
+        &bp,
+        &fresh,
+        &ResonanceInput {
+            playhead_time_us: TimeUs(19_420_000),
+            energy_peak: 0.30,
+            ..res
+        },
+    );
+    let tau = std::f32::consts::TAU;
+    let d_phase = (r_decay.custom_params[5] - r_hit.custom_params[5]).rem_euclid(tau);
+    assert!(
+        d_phase < 1.5,
+        "floor ripple phase must not jump wildly or rewind across beat decay (d_phase={d_phase})"
+    );
+}

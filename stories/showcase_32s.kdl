@@ -1,0 +1,49 @@
+// DarkNight 32-Second Feature Showcase — "From Subterranean Darkness to Spatial Climax"
+// Twice the standard 16s length (32.0s), opening in near-total darkness and unfolding all 8 patterns,
+// 4 cameras, Slang customParams shader FX, knob curves, and a Blackout -> Drop Flash climax.
+//
+// Live preview: cargo run --release -p dark-night -- --story stories/showcase_32s.kdl --autoplay
+// 60fps MP4:    cargo run --release -p dark-night -- --story stories/showcase_32s.kdl --record recordings/showcase_32s.mp4
+
+story "dark-night-showcase-32s" loop=#true duration=32.0 {
+    // Act I (0.0s - 6.0s): Pitch-black subterranean silence -> Horizon slit & first isolated ceiling stars
+    clip at=0.0  pattern="05_ember_awakening"  camera="silhouette"
+    curve knob=8 start=0.0 end=5.8  from=0.04 to=1.00
+    curve knob=1 start=0.0 end=6.0  from=0.02 to=0.48
+    curve knob=4 start=0.0 end=6.0  from=0.55 to=0.82
+
+    // Act II (6.0s - 12.0s): Architecture revealed — Origin 5-color ceiling breathe & slow camera orbit
+    clip at=6.0  pattern="01_bunker_breathe"   camera="wide"
+    curve knob=1 start=6.0 end=12.0 from=0.45 to=0.86
+    curve knob=6 start=6.0 end=12.0 from=0.18 to=0.52
+
+    // Act III (12.0s - 17.5s): Tunnel depth chase -> Slang sub-panel louver scanlines & crossfire
+    clip at=12.0 pattern="02_tunnel_chase"     camera="low-grid"
+    curve knob=2 start=12.0 end=14.8 from=0.35 to=0.85
+    clip at=14.8 pattern="06_cyber_scanlines"  camera="low-grid"
+    curve knob=4 start=14.8 end=17.5 from=0.65 to=0.92
+    curve knob=5 start=14.8 end=17.5 from=0.25 to=0.68
+
+    // Act IV (17.5s - 23.2s): Wet concrete acoustic rain caustics -> Radial concentric shockwaves
+    clip at=17.5 pattern="07_rain_caustics"    camera="closeup"
+    curve knob=3 start=17.5 end=20.2 from=0.35 to=0.90
+    clip at=20.2 pattern="03_radial_ripple"    camera="wide"
+    curve knob=1 start=20.2 end=23.2 from=0.85 to=0.55
+
+    // Pre-Drop Tension Cut (23.65s -> 24.0s): Sudden subterranean blackout before the drop!
+    event at=23.65 pad="blackout"
+
+    // Act V (24.0s - 29.2s): Climax Drop — Volumetric Laser Cathedral & Symmetrical Spectrum Matrix
+    event at=24.00 pad="blackout"
+    event at=24.00 pad="flash"
+    clip  at=24.00 pattern="08_laser_cathedral" camera="wide"     cue="drop"
+    curve knob=1   start=24.0 end=29.0 from=0.92 to=1.00
+    curve knob=3   start=24.0 end=29.0 from=0.65 to=0.95
+    clip  at=26.60 pattern="04_spectrum_matrix" camera="low-grid"
+    event at=26.60 pad="flash"
+
+    // Act VI (29.2s - 32.0s): Afterglow — embers gently dissolve back into quiet bunker darkness
+    clip  at=29.20 pattern="05_ember_awakening" camera="silhouette"
+    curve knob=1   start=29.2 end=32.0 from=0.55 to=0.04
+    curve knob=8   start=29.6 end=32.0 from=1.00 to=0.06
+}
