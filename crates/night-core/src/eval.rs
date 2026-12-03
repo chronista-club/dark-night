@@ -81,11 +81,11 @@ fn blend_released(
     released_at: TimeUs,
     playhead: TimeUs,
 ) -> f64 {
-    let age_sec = playhead.delta_sec_from(released_at).max(0.0);
-    if !age_sec.is_finite() {
+    let raw_age = playhead.delta_sec_from(released_at);
+    if !raw_age.is_finite() || raw_age < 0.0 {
         return auto_val;
     }
-    let retain = (-age_sec / OVERRIDE_RELEASE_TAU_SEC).exp();
+    let retain = (-raw_age / OVERRIDE_RELEASE_TAU_SEC).exp();
     manual_from_val * retain + auto_val * (1.0 - retain)
 }
 
@@ -135,8 +135,12 @@ pub fn evaluate_space(
     let pad_flash = surface
         .last_flash_at
         .map(|flash_at| {
-            let age_sec = sanitize_non_negative(playhead.delta_sec_from(flash_at), 0.0);
-            1.8 * (-age_sec * 5.0).exp()
+            let raw_age = playhead.delta_sec_from(flash_at);
+            if raw_age.is_finite() && raw_age >= 0.0 {
+                1.8 * (-raw_age * 5.0).exp()
+            } else {
+                0.0
+            }
         })
         .unwrap_or(0.0);
 

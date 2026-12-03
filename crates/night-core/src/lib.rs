@@ -2,6 +2,7 @@
 //! Action: `mem_1ChcmjBajKJAQLnnTaUdYB`, `mem_1Che9wteBbA793MrGhNT5v`
 
 pub mod blueprint;
+pub mod burst_resonance;
 pub mod eval;
 pub mod lpd8_midi;
 pub mod surface;
@@ -10,6 +11,11 @@ pub mod uniforms;
 pub use blueprint::{
     AmbientSpec, BlueprintError, CameraRigSpec, GridPaletteSpec, GridSpec, LightSpec, ShaderSpec,
     SpaceBlueprint, SpaceEntity, parse_hex_srgb_to_linear,
+};
+pub use burst_resonance::{
+    AUDIO_CHUNK_HEADER_LEN, BurstSlotUpdate, BurstSlotValue, BurstTempo, BurstTimeline, CUE_SLOT,
+    ENERGY_SLOT, OutboundFeedItem, OutboundSurfaceTracker, PRESENCE_SLOT, PULSE_SLOT,
+    TIMELINE_SLOT, TimedResonanceBuffer,
 };
 pub use eval::{EvaluatedSpaceEntity, EvaluatedSpaceFrame, ResonanceInput, TimeUs, evaluate_space};
 pub use lpd8_midi::{

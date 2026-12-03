@@ -652,6 +652,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "club-unison",
  "coremidi",
  "lnx-client",
  "night-core",
@@ -659,6 +660,7 @@ dependencies = [
  "night-rhi",
  "png",
  "raw-window-handle",
+ "serde",
  "serde_json",
  "tokio",
  "winit",

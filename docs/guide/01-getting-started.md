@@ -1,7 +1,7 @@
 # 01. Getting Started — DarkNight 起動・ライブ試奏・検証ガイド
 
 > **Status**: Active
-> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 02 (`docs/spec/02-bunker-metal-renderer.md`), design 02 (`docs/design/02-metal-slang-bunker.md`)
+> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 02 (`docs/spec/02-bunker-metal-renderer.md`), spec 03 (`docs/spec/03-lnx-lpd8-bridge.md`), spec 04 (`docs/spec/04-floor-burst-resonance.md`)
 > **対象**: `Cargo.toml`, `clubs/bunker.kdl`, `shaders/`, `crates/dark-night`
 
 ## Overview
@@ -14,26 +14,33 @@
 - Rust `1.85+`（`edition = "2024"` 対応ツールチェーン）
 - Khronos Slang CLI `slangc`（`PATH` 上、または環境変数 `SLANGC` でパス指定）
 - （任意・実機コントローラ利用時）`lnx-server` 常駐環境 + `AKAI LPD8 mk2`（`lnx` の `gear "lpd8"` 経由で自動接続。物理 CoreMIDI 直読みは行わない）
+- （任意・バンド共鳴利用時）`floor-burst server`（既定 `127.0.0.1:7880`。未起動でも単体で動作し、起動すれば自動接続して `[Burst:live]` になる）
 
 ## Usage
 
-### 1. macOS ライブ試奏ウィンドウの起動（EDR HDR + `lnx` LPD8 mk2 連携）
+### 1. macOS ライブ試奏ウィンドウの起動（EDR HDR + `lnx` LPD8 mk2 + `floor-burst` 共鳴）
 
 ```bash
+# 既定（clubs/bunker.kdl + lnx 自動接続 + floor-burst 127.0.0.1:7880 自動接続）
 cargo run --release -p dark-night
+
+# 接続先 floor-burst アドレスを指定する場合 / オフライン単体モードを明示する場合
+cargo run --release -p dark-night -- --burst 127.0.0.1:7880
+cargo run --release -p dark-night -- --no-burst
 ```
 
-`lnx-server` が稼働しており `lpd8` が空いている場合、自動的に `DarkNight`（`client_id = "dark-night"`）へ割り当てられ、ウィンドウタイトルが `[LPD8:lnx]` に切り替わって実機パッドの RGB LED が点灯する（他アプリが `lpd8` を使用中の場合は勝手に奪わず待機するため、`lnx creare` から切り替えられる）。
+- **`lnx` 連携**: `lnx-server` が稼働しており `lpd8` が空いている場合、自動的に `DarkNight`（`client_id = "dark-night"`）へ割り当てられ、タイトルが `[LPD8:lnx]` となって実機パッドの RGB LED が点灯する。
+- **`floor-burst` 共鳴**: `floor-burst` に接続するとタイトルが `[Burst:live]` となり、`Ladyland` や `floor-burst feed` から流れる音の `.energy` / `.pulse` / `.cue` に天井グリッドと床面反射が実時間 `TimeUs` で共鳴する（二重再生防止のため `DarkNight` 自身はスピーカー出力を行わない）。
 
 #### 実機 LPD8 mk2 / キーボード対応表
 
 | LPD8 操作子 | キーボード | 効果 |
 |---|---|---|
-| 上段 4 パッド (`P1`〜`P4`) | `1` / `2` / `3` / `4` | カメラ切替（`wide` / `low-grid` / `silhouette` / `closeup`） |
+| 上段 4 パッド (`P1`〜`P4`) | `1` / `2` / `3` / `4` | カメラ切替（`wide` / `low-grid` / `silhouette` / `closeup`、`floor-burst` の `camera` スロットへも同期送出） |
 | 下段 `P5` | `B` | 即時暗転（Blackout）トグル（点灯色：クリムゾン） |
 | 下段 `P6` | `Space` または `F` | モメンタリ HDR 閃光（Flash）トリガー |
-| 下段 `P7` | — | Cue 送出トリガー |
-| 下段 `P8` | `R` | 手動ノブ Override を時定数付きで滑らかに解除（Override 中アンバー点灯） |
+| 下段 `P7` | `C` | バンド・観客へのアイコンタクト `.cue` 送出トリガー |
+| 下段 `P8` | `R` | 手動ノブ Override を時定数付きで滑らかに解除し、バンド共鳴へ戻す（Override 中アンバー点灯） |
 | `K1` ノブ | `↑` / `↓` | 天井メイン 2 色の HDR 光量 |
 | `K2` ノブ | `←` / `→` | 点灯するグリッドパネルの密度 |
 | `K3` ノブ | `[` / `]` | アクセント 3 色の出現率と輝度 |
