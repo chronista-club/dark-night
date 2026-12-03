@@ -25,7 +25,7 @@ struct BunkerUniforms
 struct BunkerRigBuffer
 {
     float4 rigMeta;          // xy: monolith XY offset, z: cell_avg_power, w: global_cell_mode_mix
-    float4 monolithExtra;    // x: monolith Z offset, y: monolith height scale delta, zw: reserved
+    float4 monolithExtra;    // x: monolith Z offset, y: monolith height scale delta, zw: asymmetric frustum offset (x, y)
     float4 customParams[6];  // 24 custom floats for procedural Slang effects
     float4 gridCells[168];   // xyz: linear RGB HDR emission, w: cell blend weight (0..1)
 };
@@ -266,18 +266,21 @@ float traceReflectionOcclusion(float3 p, float3 dir, float maxT)
     return 1.0;
 }
 
-[shader("fragment")]
-float4 fsMain(VsOut input) : SV_Target
+float4 evalBunkerScene(VsOut input, out float outViewDist)
 {
     float2 ndc = float2(input.uv.x * 2.0 - 1.0, 1.0 - input.uv.y * 2.0);
-    float tanHalfFov = gBunker.camPosFov.w;
+    float halfSpanY = gBunker.camPosFov.w;
     float aspect = gBunker.camRightAspect.w;
+    float2 viewTan = float2(
+        gRig.monolithExtra.z + ndc.x * (aspect * halfSpanY),
+        gRig.monolithExtra.w + ndc.y * halfSpanY
+    );
 
     float3 ro = gBunker.camPosFov.xyz;
     float3 rd = normalize(
         gBunker.camForwardFog.xyz
-        + gBunker.camRightAspect.xyz * (ndc.x * aspect * tanHalfFov)
-        + gBunker.camUpTime.xyz * (ndc.y * tanHalfFov)
+        + gBunker.camRightAspect.xyz * viewTan.x
+        + gBunker.camUpTime.xyz * viewTan.y
     );
 
     float closestT = 1e6;
@@ -315,6 +318,17 @@ float4 fsMain(VsOut input) : SV_Target
             closestT = tWall;
             hitKind = 5;
             hitNormal = float3(0.0, 0.0, 1.0);
+        }
+    }
+    float rearZ = 18.0;
+    if (rd.z > 1e-4)
+    {
+        float tRear = (rearZ - ro.z) / rd.z;
+        if (tRear > 0.001 && tRear < closestT)
+        {
+            closestT = tRear;
+            hitKind = 6;
+            hitNormal = float3(0.0, 0.0, -1.0);
         }
     }
 
@@ -535,5 +549,29 @@ float4 fsMain(VsOut input) : SV_Target
         color = color * exp(-fogDensity * marchMax * 0.35) + fogAccum * fogDensity * aniso * 0.55;
     }
 
+    outViewDist = max(min(closestT, 60.0) * max(dot(rd, gBunker.camForwardFog.xyz), 0.05), 0.05);
     return float4(max(color, float3(0.0, 0.0, 0.0)), 1.0);
+}
+
+[shader("fragment")]
+float4 fsMain(VsOut input) : SV_Target
+{
+    float viewDist;
+    return evalBunkerScene(input, viewDist);
+}
+
+struct StereoPsOut
+{
+    float4 color : SV_Target;
+    float depth : SV_Depth;
+};
+
+[shader("fragment")]
+StereoPsOut fsMainStereo(VsOut input)
+{
+    float viewDist;
+    StereoPsOut o;
+    o.color = evalBunkerScene(input, viewDist);
+    o.depth = clamp(gRig.customParams[5].x + gRig.customParams[5].y / viewDist, 0.0, 1.0);
+    return o;
 }

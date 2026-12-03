@@ -18,6 +18,10 @@ fn req_m1_003_compiles_bunker_scene_and_hdr_post_slang_to_metal_msl() {
         scene_msl.contains("vertex") && scene_msl.contains("fragment"),
         "generated MSL must contain both vertex and fragment entry points"
     );
+    assert!(
+        scene_msl.contains("fsMainStereo") && scene_msl.contains("[[depth("),
+        "generated MSL must include visionOS stereo fragment entry with hardware depth output"
+    );
 
     let post_msl = compile_slang_file(&shaders_dir().join("hdr_post.slang"), ShaderTarget::Msl)
         .expect("compile hdr_post.slang to MSL");

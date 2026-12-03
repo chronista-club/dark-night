@@ -454,6 +454,57 @@ impl PatternBank {
         }
     }
 
+    pub fn active_index(&self) -> Option<usize> {
+        self.active_index
+    }
+
+    pub fn select_index(&mut self, idx: Option<usize>) -> bool {
+        match idx {
+            None => {
+                self.active_index = None;
+                self.last_error = None;
+                true
+            }
+            Some(i) if i < self.slots.len() => {
+                self.active_index = Some(i);
+                self.last_error = None;
+                true
+            }
+            Some(_) => false,
+        }
+    }
+
+    pub fn from_named_sources(sources: &[(&str, &str)]) -> Self {
+        let mut slots = Vec::with_capacity(sources.len());
+        let mut last_error = None;
+        for &(name, src) in sources {
+            match LuauPatternEngine::from_source(name, src) {
+                Ok(engine) => slots.push(PatternSlot {
+                    name: name.to_string(),
+                    path: PathBuf::new(),
+                    stamp: None,
+                    engine: Some(engine),
+                }),
+                Err(err) => {
+                    last_error = Some(err.to_string());
+                    slots.push(PatternSlot {
+                        name: name.to_string(),
+                        path: PathBuf::new(),
+                        stamp: None,
+                        engine: None,
+                    });
+                }
+            }
+        }
+        let active_index = if slots.is_empty() { None } else { Some(0) };
+        Self {
+            dir: None,
+            slots,
+            active_index,
+            last_error,
+        }
+    }
+
     pub fn last_error(&self) -> Option<&str> {
         self.last_error.as_deref()
     }

@@ -1446,6 +1446,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "night-ffi"
+version = "0.1.0"
+dependencies = [
+ "night-core",
+ "night-script",
+]
+
+[[package]]
 name = "night-graph"
 version = "0.1.0"
 dependencies = [

@@ -5,6 +5,7 @@ members = [
     "crates/night-rhi",
     "crates/night-graph",
     "crates/night-script",
+    "crates/night-ffi",
     "crates/dark-night",
 ]
 

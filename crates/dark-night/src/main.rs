@@ -96,6 +96,10 @@ struct Cli {
     /// Optional duration override in seconds for --record (defaults to story duration)
     #[arg(long)]
     record_duration: Option<f64>,
+
+    /// Optional Apple Vision Pro UDP target (e.g. 192.168.1.50:7889) for live DNVP state sync
+    #[arg(long)]
+    vision_target: Option<SocketAddr>,
 }
 
 fn configure_initial_surface(cli: &Cli) -> ControlSurfaceState {
@@ -124,6 +128,7 @@ fn configure_initial_surface(cli: &Cli) -> ControlSurfaceState {
 
 #[cfg(target_os = "macos")]
 mod macos_window {
+    use std::net::{SocketAddr, UdpSocket};
     use std::time::{Duration, Instant};
 
     use anyhow::{Context, Result};
@@ -136,7 +141,8 @@ mod macos_window {
         LiveKeyCommand, PatternKeyCommand, apply_live_key_command, apply_pattern_key_command,
     };
     use night_core::{
-        ControlSurfaceState, Lpd8InputEvent, Lpd8Knob, ResonanceInput, SpaceBlueprint, TimeUs,
+        ControlSurfaceState, DnvpPacket, Lpd8InputEvent, Lpd8Knob, ResonanceInput, SpaceBlueprint,
+        TimeUs,
     };
     use night_rhi::metal::{MetalBunkerRenderer, MetalWindowSurface};
     use night_script::PatternBank;
@@ -156,6 +162,65 @@ mod macos_window {
         Burst(BurstUiNotification),
     }
 
+    struct VisionUdpSender {
+        udp: Option<(UdpSocket, SocketAddr)>,
+        seq: u64,
+        flash_seq: u8,
+        last_tracked_flash: Option<TimeUs>,
+        last_send: Instant,
+    }
+
+    impl VisionUdpSender {
+        fn new(target: Option<SocketAddr>, now: Instant) -> Self {
+            let udp = target.and_then(|addr| {
+                let bind_addr = if addr.is_ipv6() {
+                    "[::]:0"
+                } else {
+                    "0.0.0.0:0"
+                };
+                match UdpSocket::bind(bind_addr) {
+                    Ok(sock) => {
+                        let _ = sock.set_nonblocking(true);
+                        println!("[vision-sync] streaming DNVP packets to {addr}");
+                        Some((sock, addr))
+                    }
+                    Err(err) => {
+                        eprintln!("[vision-sync] failed to bind UDP socket: {err}");
+                        None
+                    }
+                }
+            });
+            Self {
+                udp,
+                seq: 0,
+                flash_seq: 0,
+                last_tracked_flash: None,
+                last_send: now,
+            }
+        }
+
+        fn emit(
+            &mut self,
+            surface: &ControlSurfaceState,
+            resonance: &ResonanceInput,
+            active_pattern: Option<usize>,
+        ) {
+            let Some((sock, target)) = &self.udp else {
+                return;
+            };
+            if surface.last_flash_at != self.last_tracked_flash {
+                self.last_tracked_flash = surface.last_flash_at;
+                self.flash_seq = self.flash_seq.wrapping_add(1);
+            }
+            self.seq = self.seq.wrapping_add(1);
+            let pat_idx = active_pattern.map(|i| i.min(254) as u8);
+            let pkt =
+                DnvpPacket::from_live_state(surface, resonance, pat_idx, self.seq, self.flash_seq);
+            let _ = sock.send_to(&pkt.to_bytes(), target);
+            self.last_send = Instant::now();
+        }
+    }
+
     struct BunkerLiveApp {
         blueprint: SpaceBlueprint,
         renderer: MetalBunkerRenderer,
@@ -172,6 +237,7 @@ mod macos_window {
         last_reload_poll: Instant,
         last_reported_error: Option<String>,
         last_story_error: Option<String>,
+        vision_sender: VisionUdpSender,
         init_width: u32,
         init_height: u32,
         window: Option<Window>,
@@ -208,6 +274,11 @@ mod macos_window {
                     .evaluate_frame(&self.blueprint, &self.surface_state, &resonance);
             self.lnx_bridge.set_pad_colors(rig.pad_leds);
             self.burst_bridge.publish_surface(&self.surface_state);
+            self.vision_sender.emit(
+                &self.surface_state,
+                &resonance,
+                self.pattern_bank.active_index(),
+            );
             if let Some(win) = &self.window {
                 win.set_title(&self.format_hud_title());
                 win.request_redraw();
@@ -581,6 +652,13 @@ mod macos_window {
                             &resonance,
                         );
                         self.lnx_bridge.set_pad_colors(rig.pad_leds);
+                        if self.vision_sender.last_send.elapsed() >= Duration::from_millis(16) {
+                            self.vision_sender.emit(
+                                &self.surface_state,
+                                &resonance,
+                                self.pattern_bank.active_index(),
+                            );
+                        }
                         let (u, rig_buf) = rig.to_gpu_buffers(
                             &self.blueprint,
                             &self.surface_state,
@@ -679,6 +757,7 @@ mod macos_window {
             last_reload_poll: boot_instant,
             last_reported_error: None,
             last_story_error: None,
+            vision_sender: VisionUdpSender::new(cli.vision_target, boot_instant),
             init_width: cli.width,
             init_height: cli.height,
             window: None,
@@ -783,6 +862,7 @@ fn main() -> Result<()> {
             &cli.record,
             cli.fps,
             cli.record_duration,
+            &cli.vision_target,
             &surface,
         );
         println!(
