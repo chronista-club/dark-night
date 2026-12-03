@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::Parser;
 use dark_night::inspect_bunker_path;
+use night_core::{ControlSurfaceState, Lpd8Knob, Lpd8Pad, TimeUs};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -14,17 +15,380 @@ struct Cli {
     /// Path to .club KDL blueprint file
     #[arg(long, default_value = "clubs/bunker.kdl")]
     club: PathBuf,
+
+    /// Directory containing Khronos Slang shaders
+    #[arg(long, default_value = "shaders")]
+    shaders_dir: PathBuf,
+
+    /// Validate blueprint and render graph only (headless check)
+    #[arg(long)]
+    check: bool,
+
+    /// Render a single frame on Metal GPU to PNG and exit
+    #[arg(long)]
+    dump_frame: Option<PathBuf>,
+
+    /// Frame width for window or --dump-frame
+    #[arg(long, default_value_t = 1440)]
+    width: u32,
+
+    /// Frame height for window or --dump-frame
+    #[arg(long, default_value_t = 900)]
+    height: u32,
+
+    /// Initial camera slot (1..=4)
+    #[arg(long, default_value_t = 1)]
+    camera: u8,
+
+    /// Optional K1 main grid intensity override (0.0..=1.0)
+    #[arg(long)]
+    main_intensity: Option<f64>,
+
+    /// Optional K2 grid density override (0.0..=1.0)
+    #[arg(long)]
+    grid_density: Option<f64>,
+
+    /// Optional K3 accent mix override (0.0..=1.0)
+    #[arg(long)]
+    accent_mix: Option<f64>,
+
+    /// Optional K4 floor reflection override (0.0..=1.0)
+    #[arg(long)]
+    floor_reflection: Option<f64>,
+}
+
+fn configure_initial_surface(cli: &Cli) -> ControlSurfaceState {
+    let mut surface = ControlSurfaceState::new();
+    let cam_pad = match cli.camera {
+        2 => Lpd8Pad::Camera2,
+        3 => Lpd8Pad::Camera3,
+        4 => Lpd8Pad::Camera4,
+        _ => Lpd8Pad::Camera1,
+    };
+    surface.hit_pad(cam_pad, TimeUs(0));
+    if let Some(v) = cli.main_intensity {
+        surface.turn_knob(Lpd8Knob::CeilingIntensity, v);
+    }
+    if let Some(v) = cli.grid_density {
+        surface.turn_knob(Lpd8Knob::GridDensity, v);
+    }
+    if let Some(v) = cli.accent_mix {
+        surface.turn_knob(Lpd8Knob::AccentMix, v);
+    }
+    if let Some(v) = cli.floor_reflection {
+        surface.turn_knob(Lpd8Knob::FloorReflection, v);
+    }
+    surface
+}
+
+#[cfg(target_os = "macos")]
+mod macos_window {
+    use std::time::Instant;
+
+    use anyhow::{Context, Result};
+    use dark_night::{LiveKeyCommand, apply_live_key_command};
+    use night_core::{
+        ControlSurfaceState, Lpd8Knob, ResonanceInput, SpaceBlueprint, TimeUs,
+        derive_bunker_uniforms,
+    };
+    use night_rhi::metal::{MetalBunkerRenderer, MetalWindowSurface};
+    use winit::application::ApplicationHandler;
+    use winit::dpi::LogicalSize;
+    use winit::event::{ElementState, WindowEvent};
+    use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+    use winit::keyboard::{KeyCode, PhysicalKey};
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use winit::window::{Window, WindowAttributes, WindowId};
+
+    use super::Cli;
+
+    struct BunkerLiveApp {
+        blueprint: SpaceBlueprint,
+        renderer: MetalBunkerRenderer,
+        surface_state: ControlSurfaceState,
+        boot_instant: Instant,
+        init_width: u32,
+        init_height: u32,
+        window: Option<Window>,
+        metal_surface: Option<MetalWindowSurface>,
+    }
+
+    impl BunkerLiveApp {
+        fn now_us(&self) -> TimeUs {
+            let us = self
+                .boot_instant
+                .elapsed()
+                .as_micros()
+                .min(i64::MAX as u128) as i64;
+            TimeUs(us)
+        }
+
+        fn format_hud_title(&self) -> String {
+            let cam_idx = self
+                .surface_state
+                .active_camera_index
+                .min(self.blueprint.cameras.len().saturating_sub(1));
+            let cam_id = self
+                .blueprint
+                .cameras
+                .get(cam_idx)
+                .map(|c| c.id.as_str())
+                .unwrap_or("wide");
+            let k1 = (self.surface_state.knobs[Lpd8Knob::CeilingIntensity as usize].value * 100.0)
+                .round() as i32;
+            let k2 = (self.surface_state.knobs[Lpd8Knob::GridDensity as usize].value * 100.0)
+                .round() as i32;
+            let k3 = (self.surface_state.knobs[Lpd8Knob::AccentMix as usize].value * 100.0).round()
+                as i32;
+            let k4 = (self.surface_state.knobs[Lpd8Knob::FloorReflection as usize].value * 100.0)
+                .round() as i32;
+            let state_badge = if self.surface_state.blackout {
+                " [BLACKOUT]"
+            } else {
+                ""
+            };
+            format!(
+                "DarkNight — {} | Cam[1-4]: {} | Main[↑↓]: {}% | Dens[←→]: {}% | Accent[[/]]: {}% | Floor[-/=]: {}%{}",
+                self.blueprint.name, cam_id, k1, k2, k3, k4, state_badge
+            )
+        }
+    }
+
+    impl ApplicationHandler for BunkerLiveApp {
+        fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+            if self.window.is_some() {
+                return;
+            }
+            let attrs = WindowAttributes::default()
+                .with_title(self.format_hud_title())
+                .with_inner_size(LogicalSize::new(
+                    f64::from(self.init_width),
+                    f64::from(self.init_height),
+                ));
+            let win = match event_loop.create_window(attrs) {
+                Ok(w) => w,
+                Err(err) => {
+                    eprintln!("failed to create window: {err}");
+                    event_loop.exit();
+                    return;
+                }
+            };
+            let phys = win.inner_size();
+            let handle = match win.window_handle() {
+                Ok(h) => h,
+                Err(err) => {
+                    eprintln!("failed to get window handle: {err}");
+                    event_loop.exit();
+                    return;
+                }
+            };
+            if let RawWindowHandle::AppKit(appkit) = handle.as_raw() {
+                // SAFETY: winit provides a valid main-thread AppKit NSView NonNull pointer.
+                match unsafe {
+                    self.renderer.attach_edr_surface(
+                        appkit.ns_view.as_ptr(),
+                        phys.width,
+                        phys.height,
+                    )
+                } {
+                    Ok(ms) => self.metal_surface = Some(ms),
+                    Err(err) => {
+                        eprintln!("failed to attach EDR CAMetalLayer: {err}");
+                        event_loop.exit();
+                        return;
+                    }
+                }
+            }
+            win.request_redraw();
+            self.window = Some(win);
+        }
+
+        fn window_event(
+            &mut self,
+            event_loop: &ActiveEventLoop,
+            _window_id: WindowId,
+            event: WindowEvent,
+        ) {
+            match event {
+                WindowEvent::CloseRequested => event_loop.exit(),
+                WindowEvent::Resized(new_size) => {
+                    if let Some(ms) = &self.metal_surface {
+                        self.renderer
+                            .resize_surface(ms, new_size.width, new_size.height);
+                    }
+                    if let Some(win) = &self.window {
+                        win.request_redraw();
+                    }
+                }
+                WindowEvent::KeyboardInput { event, .. }
+                    if event.state == ElementState::Pressed =>
+                {
+                    let cmd = match event.physical_key {
+                        PhysicalKey::Code(KeyCode::Escape) => {
+                            event_loop.exit();
+                            return;
+                        }
+                        PhysicalKey::Code(KeyCode::Digit1) => Some(LiveKeyCommand::Camera1),
+                        PhysicalKey::Code(KeyCode::Digit2) => Some(LiveKeyCommand::Camera2),
+                        PhysicalKey::Code(KeyCode::Digit3) => Some(LiveKeyCommand::Camera3),
+                        PhysicalKey::Code(KeyCode::Digit4) => Some(LiveKeyCommand::Camera4),
+                        PhysicalKey::Code(KeyCode::KeyB) => Some(LiveKeyCommand::ToggleBlackout),
+                        PhysicalKey::Code(KeyCode::Space | KeyCode::KeyF) => {
+                            Some(LiveKeyCommand::TriggerFlash)
+                        }
+                        PhysicalKey::Code(KeyCode::KeyR) => Some(LiveKeyCommand::ReleaseOverrides),
+                        PhysicalKey::Code(KeyCode::ArrowUp) => {
+                            Some(LiveKeyCommand::MainIntensityUp)
+                        }
+                        PhysicalKey::Code(KeyCode::ArrowDown) => {
+                            Some(LiveKeyCommand::MainIntensityDown)
+                        }
+                        PhysicalKey::Code(KeyCode::ArrowRight) => {
+                            Some(LiveKeyCommand::GridDensityUp)
+                        }
+                        PhysicalKey::Code(KeyCode::ArrowLeft) => {
+                            Some(LiveKeyCommand::GridDensityDown)
+                        }
+                        PhysicalKey::Code(KeyCode::BracketRight) => {
+                            Some(LiveKeyCommand::AccentMixUp)
+                        }
+                        PhysicalKey::Code(KeyCode::BracketLeft) => {
+                            Some(LiveKeyCommand::AccentMixDown)
+                        }
+                        PhysicalKey::Code(KeyCode::Equal) => {
+                            Some(LiveKeyCommand::FloorReflectionUp)
+                        }
+                        PhysicalKey::Code(KeyCode::Minus) => {
+                            Some(LiveKeyCommand::FloorReflectionDown)
+                        }
+                        PhysicalKey::Code(KeyCode::Period) => Some(LiveKeyCommand::ColorTempCooler),
+                        PhysicalKey::Code(KeyCode::Comma) => Some(LiveKeyCommand::ColorTempWarmer),
+                        _ => None,
+                    };
+                    if let Some(c) = cmd {
+                        let now = self.now_us();
+                        apply_live_key_command(&mut self.surface_state, c, now);
+                        if let Some(win) = &self.window {
+                            win.set_title(&self.format_hud_title());
+                            win.request_redraw();
+                        }
+                    }
+                }
+                WindowEvent::RedrawRequested => {
+                    if let (Some(win), Some(ms)) = (&self.window, &self.metal_surface) {
+                        let size = win.inner_size();
+                        let now = self.now_us();
+                        let resonance = ResonanceInput {
+                            time_origin_us: TimeUs(0),
+                            playhead_time_us: now,
+                            ..Default::default()
+                        };
+                        let aspect = (size.width.max(1) as f32) / (size.height.max(1) as f32);
+                        let u = derive_bunker_uniforms(
+                            &self.blueprint,
+                            &self.surface_state,
+                            &resonance,
+                            aspect,
+                        );
+                        if let Err(err) = self.renderer.render_to_edr_surface(
+                            ms,
+                            size.width,
+                            size.height,
+                            u.as_bytes(),
+                            0.48,
+                        ) {
+                            eprintln!("Metal frame error: {err}");
+                        }
+                        win.request_redraw();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn run_live_window(cli: &Cli, surface: ControlSurfaceState) -> Result<()> {
+        let raw = std::fs::read_to_string(&cli.club)
+            .with_context(|| format!("failed to read club blueprint: {}", cli.club.display()))?;
+        let blueprint =
+            SpaceBlueprint::parse_kdl(&raw).context("failed to parse club blueprint")?;
+        let renderer = MetalBunkerRenderer::new(
+            &cli.shaders_dir.join("bunker_scene.slang"),
+            &cli.shaders_dir.join("hdr_post.slang"),
+        )
+        .context("failed to initialize MetalBunkerRenderer")?;
+
+        println!(
+            "DarkNight Live EDR Window on '{}' | Controls: [1-4] Camera, [↑↓] Main Grid, [←→] Density, [[/]] Accent, [-/=] Floor Refl, [B] Blackout, [Space] Flash, [R] Auto Release",
+            renderer.device_name()
+        );
+
+        let event_loop = EventLoop::new().context("failed to create winit EventLoop")?;
+        event_loop.set_control_flow(ControlFlow::Poll);
+        let mut app = BunkerLiveApp {
+            blueprint,
+            renderer,
+            surface_state: surface,
+            boot_instant: Instant::now(),
+            init_width: cli.width,
+            init_height: cli.height,
+            window: None,
+            metal_surface: None,
+        };
+        event_loop.run_app(&mut app).context("event loop error")?;
+        Ok(())
+    }
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let inspection = inspect_bunker_path(&cli.club)?;
-    println!(
-        "DarkNight ready: club='{}' cameras={} entities={} passes={}",
-        inspection.blueprint.name,
-        inspection.blueprint.cameras.len(),
-        inspection.blueprint.entities.len(),
-        inspection.compiled_graph.execution_order.join(" -> ")
-    );
-    Ok(())
+
+    if cli.check {
+        println!(
+            "DarkNight check ok: club='{}' cameras={} entities={} passes={}",
+            inspection.blueprint.name,
+            inspection.blueprint.cameras.len(),
+            inspection.blueprint.entities.len(),
+            inspection.compiled_graph.execution_order.join(" -> ")
+        );
+        return Ok(());
+    }
+
+    let surface = configure_initial_surface(&cli);
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(out_png) = &cli.dump_frame {
+            dark_night::render_bunker_png(
+                &cli.club,
+                &cli.shaders_dir,
+                out_png,
+                cli.width,
+                cli.height,
+                &surface,
+                &night_core::ResonanceInput::default(),
+            )?;
+            println!("Saved Metal GPU frame: {}", out_png.display());
+            return Ok(());
+        }
+        macos_window::run_live_window(&cli, surface)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (
+            &cli.shaders_dir,
+            &cli.dump_frame,
+            cli.width,
+            cli.height,
+            &surface,
+        );
+        println!(
+            "DarkNight ready (headless): club='{}' passes={}",
+            inspection.blueprint.name,
+            inspection.compiled_graph.execution_order.join(" -> ")
+        );
+        Ok(())
+    }
 }

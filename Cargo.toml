@@ -21,6 +21,37 @@ serde_json = "1.0"
 thiserror = "2.0"
 anyhow = "1.0"
 clap = { version = "4.5", features = ["derive"] }
+png = "0.17"
+winit = "0.30"
+raw-window-handle = "0.6"
+objc2 = "0.6"
+objc2-core-foundation = "0.3"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSError"] }
+objc2-metal = { version = "0.3", features = [
+    "MTLDevice",
+    "MTLCommandQueue",
+    "MTLCommandBuffer",
+    "MTLCommandEncoder",
+    "MTLRenderCommandEncoder",
+    "MTLBlitCommandEncoder",
+    "MTLRenderPass",
+    "MTLRenderPipeline",
+    "MTLLibrary",
+    "MTLTexture",
+    "MTLBuffer",
+    "MTLSampler",
+    "MTLTypes",
+    "MTLPixelFormat",
+    "MTLResource",
+    "MTLDrawable",
+] }
+objc2-quartz-core = { version = "0.3", features = [
+    "CAMetalLayer",
+    "CALayer",
+    "objc2-metal",
+    "objc2-core-foundation",
+] }
+objc2-app-kit = { version = "0.3", features = ["NSView", "objc2-quartz-core"] }
 night-core = { path = "crates/night-core" }
 night-rhi = { path = "crates/night-rhi" }
 night-graph = { path = "crates/night-graph" }

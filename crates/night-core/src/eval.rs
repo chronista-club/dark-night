@@ -70,7 +70,7 @@ fn sanitize_finite(v: f64, fallback: f64) -> f64 {
     if v.is_finite() { v } else { fallback }
 }
 
-fn knob_unit(surface: &ControlSurfaceState, knob: Lpd8Knob) -> f64 {
+pub(crate) fn knob_unit(surface: &ControlSurfaceState, knob: Lpd8Knob) -> f64 {
     let idx = knob as usize;
     sanitize_unit_with(surface.knobs[idx].value, DEFAULT_KNOB_VALUES[idx])
 }
@@ -89,7 +89,7 @@ fn blend_released(
     manual_from_val * retain + auto_val * (1.0 - retain)
 }
 
-fn resolve_channel_value(
+pub(crate) fn resolve_channel_value(
     channel: &KnobChannel,
     default_knob: f64,
     auto_target: f64,

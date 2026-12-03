@@ -52,10 +52,54 @@ impl Default for CameraRigSpec {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GridPaletteSpec {
+    pub main_colors: [[f32; 3]; 2],
+    pub accent_colors: [[f32; 3]; 3],
+    pub accent_ratio: f32,
+    pub seed: u32,
+}
+
+impl Default for GridPaletteSpec {
+    fn default() -> Self {
+        Self {
+            main_colors: [[0.91, 0.94, 1.0], [0.48, 0.65, 1.0]],
+            accent_colors: [[1.0, 0.35, 0.03], [0.03, 0.79, 1.0], [1.0, 0.04, 0.11]],
+            accent_ratio: 0.10,
+            seed: 42,
+        }
+    }
+}
+
+fn srgb_channel_to_linear(c: u8) -> f32 {
+    let s = (c as f32) / 255.0;
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+pub fn parse_hex_srgb_to_linear(hex: &str) -> Option<[f32; 3]> {
+    let trimmed = hex.trim().strip_prefix('#')?;
+    if trimmed.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&trimmed[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&trimmed[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&trimmed[4..6], 16).ok()?;
+    Some([
+        srgb_channel_to_linear(r),
+        srgb_channel_to_linear(g),
+        srgb_channel_to_linear(b),
+    ])
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GridSpec {
     pub rows: u32,
     pub cols: u32,
     pub gap: f64,
+    pub palette: GridPaletteSpec,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -216,10 +260,51 @@ impl SpaceBlueprint {
                 ([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])
             };
 
-            let grid = ent_node.child("grid").map(|g| GridSpec {
-                rows: g.prop("rows").and_then(value_as_u32).unwrap_or(1).max(1),
-                cols: g.prop("cols").and_then(value_as_u32).unwrap_or(1).max(1),
-                gap: prop_f64(g, "gap", 0.1).max(0.0),
+            let grid = ent_node.child("grid").map(|g| {
+                let def_pal = GridPaletteSpec::default();
+                let mut main_colors = def_pal.main_colors;
+                if let Some(main_node) = g.child("main") {
+                    for (idx, slot) in main_colors.iter_mut().enumerate() {
+                        if let Some(col) = main_node
+                            .arg(idx)
+                            .and_then(|v| v.as_string())
+                            .and_then(parse_hex_srgb_to_linear)
+                        {
+                            *slot = col;
+                        }
+                    }
+                }
+                let mut accent_colors = def_pal.accent_colors;
+                if let Some(acc_node) = g.child("accent") {
+                    for (idx, slot) in accent_colors.iter_mut().enumerate() {
+                        if let Some(col) = acc_node
+                            .arg(idx)
+                            .and_then(|v| v.as_string())
+                            .and_then(parse_hex_srgb_to_linear)
+                        {
+                            *slot = col;
+                        }
+                    }
+                }
+                let accent_ratio = (prop_f64(g, "accent-ratio", f64::from(def_pal.accent_ratio))
+                    as f32)
+                    .clamp(0.0, 0.5);
+                let seed = g
+                    .prop("seed")
+                    .and_then(value_as_u32)
+                    .unwrap_or(def_pal.seed);
+
+                GridSpec {
+                    rows: g.prop("rows").and_then(value_as_u32).unwrap_or(1).max(1),
+                    cols: g.prop("cols").and_then(value_as_u32).unwrap_or(1).max(1),
+                    gap: prop_f64(g, "gap", 0.1).max(0.0),
+                    palette: GridPaletteSpec {
+                        main_colors,
+                        accent_colors,
+                        accent_ratio,
+                        seed,
+                    },
+                }
             });
 
             let shader = if let Some(s) = ent_node.child("shader") {

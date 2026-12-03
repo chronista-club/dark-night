@@ -9,3 +9,14 @@ description = "DarkNight 薄い自前 RHI 境界（Metal / Vulkan / WebGPU capab
 [dependencies]
 serde.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-core-foundation.workspace = true
+objc2-foundation.workspace = true
+objc2-metal.workspace = true
+objc2-quartz-core.workspace = true
+objc2-app-kit.workspace = true
+
+[dev-dependencies]
+night-core.workspace = true
