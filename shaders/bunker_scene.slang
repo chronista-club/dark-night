@@ -22,7 +22,16 @@ struct BunkerUniforms
     float4 pillarAndSlit;    // x: pillar_x, y: pillar_half_size, z: back_wall_z, w: slit_y
 };
 
+struct BunkerRigBuffer
+{
+    float4 rigMeta;          // xy: monolith XY offset, z: cell_avg_power, w: global_cell_mode_mix
+    float4 monolithExtra;    // x: monolith Z offset, y: monolith height scale delta, zw: reserved
+    float4 customParams[6];  // 24 custom floats for procedural Slang effects
+    float4 gridCells[168];   // xyz: linear RGB HDR emission, w: cell blend weight (0..1)
+};
+
 ConstantBuffer<BunkerUniforms> gBunker;
+ConstantBuffer<BunkerRigBuffer> gRig;
 
 struct VsOut
 {
@@ -110,34 +119,47 @@ float3 evalCeilingGrid(float2 xz, out float frameMask)
     float hActive = hash01(col + 11u, row + 29u, seed ^ 0x9e37u);
     float centerWeight = 1.0 - abs((float(col) + 0.5) / cols * 2.0 - 1.0) * 0.35;
     float activeThreshold = gBunker.lightControls.z * (0.75 + 0.25 * centerWeight);
-    if (hActive > activeThreshold)
-    {
-        return float3(0.004, 0.005, 0.008) * panelMask * gBunker.tintAndDimmer.w;
-    }
-
-    float hRole = hash01(col, row, seed);
-    float hSub = hash01(col + 101u, row + 211u, seed + 7u);
-    float hVar = hash01(col + 313u, row + 419u, seed + 19u);
 
     float2 centered = abs(cellUv - 0.5) * 2.0;
     float diffuserProfile = 1.0 - 0.14 * max(centered.x * centered.x, centered.y * centered.y);
 
-    float accentRatio = gBunker.lightControls.w;
-    float3 panelLinear;
-    if (hRole < accentRatio)
+    float3 proceduralLinear;
+    if (hActive > activeThreshold)
     {
-        float3 acc = (hSub < 0.38)
-            ? gBunker.accentColor0.xyz
-            : ((hSub < 0.74) ? gBunker.accentColor1.xyz : gBunker.accentColor2.xyz);
-        float pulse = 0.94 + 0.06 * sin(gBunker.camUpTime.w * 1.7 + hVar * 6.28318);
-        panelLinear = acc * gBunker.lightControls.y * pulse;
+        proceduralLinear = float3(0.004, 0.005, 0.008) * gBunker.tintAndDimmer.w;
     }
     else
     {
-        float toneMix = smoothstep(0.20, 0.80, hSub);
-        float3 mainBase = lerp(gBunker.mainColor0.xyz, gBunker.mainColor1.xyz, toneMix);
-        float variation = 0.90 + 0.20 * hVar;
-        panelLinear = mainBase * gBunker.lightControls.x * variation;
+        float hRole = hash01(col, row, seed);
+        float hSub = hash01(col + 101u, row + 211u, seed + 7u);
+        float hVar = hash01(col + 313u, row + 419u, seed + 19u);
+
+        float accentRatio = gBunker.lightControls.w;
+        if (hRole < accentRatio)
+        {
+            float3 acc = (hSub < 0.38)
+                ? gBunker.accentColor0.xyz
+                : ((hSub < 0.74) ? gBunker.accentColor1.xyz : gBunker.accentColor2.xyz);
+            float pulse = 0.94 + 0.06 * sin(gBunker.camUpTime.w * 1.7 + hVar * 6.28318);
+            proceduralLinear = acc * gBunker.lightControls.y * pulse;
+        }
+        else
+        {
+            float toneMix = smoothstep(0.20, 0.80, hSub);
+            float3 mainBase = lerp(gBunker.mainColor0.xyz, gBunker.mainColor1.xyz, toneMix);
+            float variation = 0.90 + 0.20 * hVar;
+            proceduralLinear = mainBase * gBunker.lightControls.x * variation;
+        }
+    }
+
+    float globalCellMode = clamp(gRig.rigMeta.w, 0.0, 1.0);
+    float3 panelLinear = proceduralLinear * (1.0 - globalCellMode);
+    uint cellIdx = row * uint(cols) + col;
+    if (cellIdx < 168u)
+    {
+        float4 cell = gRig.gridCells[cellIdx];
+        float cellMix = clamp(cell.w, 0.0, 1.0);
+        panelLinear = lerp(panelLinear, cell.xyz, cellMix);
     }
 
     // Subtle distance falloff toward far perimeter of the bunker ceiling
@@ -182,14 +204,29 @@ bool intersectAabb(float3 ro, float3 rd, float3 bMin, float3 bMax, out float tNe
     return true;
 }
 
+float3 monolithMinBound()
+{
+    float cx = gRig.rigMeta.x;
+    float by = gRig.rigMeta.y;
+    float cz = gBunker.monolithBounds.w + gRig.monolithExtra.x;
+    return float3(cx - gBunker.monolithBounds.x, by, cz - gBunker.monolithBounds.z);
+}
+
+float3 monolithMaxBound()
+{
+    float cx = gRig.rigMeta.x;
+    float by = gRig.rigMeta.y;
+    float cz = gBunker.monolithBounds.w + gRig.monolithExtra.x;
+    float h = max(gBunker.monolithBounds.y * max(1.0 + gRig.monolithExtra.y, 0.05), 0.05);
+    return float3(cx + gBunker.monolithBounds.x, by + h, cz + gBunker.monolithBounds.z);
+}
+
 // Evaluates architectural blockers along a secondary reflection ray for natural dark reflections
 float traceReflectionOcclusion(float3 p, float3 dir, float maxT)
 {
     float tHit;
     float3 nHit;
-    float3 monoMin = float3(-gBunker.monolithBounds.x, 0.0, gBunker.monolithBounds.w - gBunker.monolithBounds.z);
-    float3 monoMax = float3(gBunker.monolithBounds.x, gBunker.monolithBounds.y, gBunker.monolithBounds.w + gBunker.monolithBounds.z);
-    if (intersectAabb(p, dir, monoMin, monoMax, tHit, nHit) && tHit < maxT)
+    if (intersectAabb(p, dir, monolithMinBound(), monolithMaxBound(), tHit, nHit) && tHit < maxT)
     {
         return 0.06;
     }
@@ -276,9 +313,7 @@ float4 fsMain(VsOut input) : SV_Target
 
     float tBox;
     float3 nBox;
-    float3 monoMin = float3(-gBunker.monolithBounds.x, 0.0, gBunker.monolithBounds.w - gBunker.monolithBounds.z);
-    float3 monoMax = float3(gBunker.monolithBounds.x, gBunker.monolithBounds.y, gBunker.monolithBounds.w + gBunker.monolithBounds.z);
-    if (intersectAabb(ro, rd, monoMin, monoMax, tBox, nBox) && tBox < closestT)
+    if (intersectAabb(ro, rd, monolithMinBound(), monolithMaxBound(), tBox, nBox) && tBox < closestT)
     {
         closestT = tBox;
         hitKind = 3;
@@ -307,8 +342,9 @@ float4 fsMain(VsOut input) : SV_Target
     float3 color = float3(0.0008, 0.001, 0.0016) * gBunker.tintAndDimmer.w;
     float3 hitPos = ro + rd * min(closestT, 60.0);
 
-    float avgCeilingPower = (gBunker.lightControls.x * (1.0 - gBunker.lightControls.w)
+    float procCeilingPower = (gBunker.lightControls.x * (1.0 - gBunker.lightControls.w)
         + gBunker.lightControls.y * gBunker.lightControls.w * 1.4) * gBunker.lightControls.z;
+    float avgCeilingPower = procCeilingPower * (1.0 - clamp(gRig.rigMeta.w, 0.0, 1.0)) + gRig.rigMeta.z;
     float3 ambientTint = lerp(gBunker.mainColor0.xyz, gBunker.mainColor1.xyz, 0.45) * gBunker.tintAndDimmer.xyz;
 
     if (hitKind == 2)
@@ -372,8 +408,10 @@ float4 fsMain(VsOut input) : SV_Target
         float reflWeight = clamp(gBunker.surfaceControls.x * polishVariation * (0.26 + 0.74 * fresnel), 0.0, 0.95);
 
         // Contact AO around monolith & pillars
-        float2 monoDelta = max(abs(hitPos.xz - float2(0.0, gBunker.monolithBounds.w)) - gBunker.monolithBounds.xz, float2(0.0, 0.0));
-        float monoAo = smoothstep(0.0, 2.4, length(monoDelta)) * 0.82 + 0.18;
+        float2 monoCenterXz = float2(gRig.rigMeta.x, gBunker.monolithBounds.w + gRig.monolithExtra.x);
+        float monoLiftFade = clamp(gRig.rigMeta.y * 0.6, 0.0, 0.82);
+        float2 monoDelta = max(abs(hitPos.xz - monoCenterXz) - gBunker.monolithBounds.xz, float2(0.0, 0.0));
+        float monoAo = lerp(smoothstep(0.0, 2.4, length(monoDelta)) * 0.82 + 0.18, 1.0, monoLiftFade);
         float underGrid = smoothstep(gBunker.gridDims.x * 0.72, gBunker.gridDims.x * 0.25, abs(hitPos.x))
                         * smoothstep(gBunker.gridDims.z * 0.72, gBunker.gridDims.z * 0.25, abs(hitPos.z - gBunker.gridDims.w));
 

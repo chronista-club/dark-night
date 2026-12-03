@@ -64,6 +64,14 @@ struct Cli {
     /// Run standalone without connecting to floor-burst
     #[arg(long)]
     no_burst: bool,
+
+    /// Directory containing hot-reloadable .luau pattern scripts
+    #[arg(long, default_value = "patterns")]
+    patterns_dir: PathBuf,
+
+    /// Optional initial pattern name substring (or 'off' to bypass scripts)
+    #[arg(long)]
+    pattern: Option<String>,
 }
 
 fn configure_initial_surface(cli: &Cli) -> ControlSurfaceState {
@@ -92,19 +100,21 @@ fn configure_initial_surface(cli: &Cli) -> ControlSurfaceState {
 
 #[cfg(target_os = "macos")]
 mod macos_window {
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use anyhow::{Context, Result};
     use dark_night::burst_bridge::{
         BurstBridgeHandle, BurstUiNotification, spawn_floor_burst_bridge,
     };
     use dark_night::lnx_bridge::{BridgeUiNotification, LnxBridgeHandle, spawn_lnx_lpd8_bridge};
-    use dark_night::{LiveKeyCommand, apply_live_key_command};
+    use dark_night::{
+        LiveKeyCommand, PatternKeyCommand, apply_live_key_command, apply_pattern_key_command,
+    };
     use night_core::{
-        ControlSurfaceState, Lpd8InputEvent, Lpd8Knob, SpaceBlueprint, TimeUs,
-        derive_bunker_uniforms, derive_logical_pad_colors,
+        ControlSurfaceState, Lpd8InputEvent, Lpd8Knob, ResonanceInput, SpaceBlueprint, TimeUs,
     };
     use night_rhi::metal::{MetalBunkerRenderer, MetalWindowSurface};
+    use night_script::PatternBank;
     use winit::application::ApplicationHandler;
     use winit::dpi::LogicalSize;
     use winit::event::{ElementState, WindowEvent};
@@ -125,12 +135,16 @@ mod macos_window {
         blueprint: SpaceBlueprint,
         renderer: MetalBunkerRenderer,
         surface_state: ControlSurfaceState,
+        pattern_bank: PatternBank,
         lnx_bridge: LnxBridgeHandle,
         burst_bridge: BurstBridgeHandle,
         lpd8_connected: bool,
         burst_connected: bool,
         burst_disabled: bool,
+        shift_pressed: bool,
         boot_instant: Instant,
+        last_reload_poll: Instant,
+        last_reported_error: Option<String>,
         init_width: u32,
         init_height: u32,
         window: Option<Window>,
@@ -147,9 +161,13 @@ mod macos_window {
             TimeUs(us)
         }
 
-        fn sync_bridges_and_hud(&self) {
-            self.lnx_bridge
-                .set_pad_colors(derive_logical_pad_colors(&self.surface_state));
+        fn sync_bridges_and_hud(&mut self) {
+            let now = self.now_us();
+            let resonance = self.burst_bridge.sample_resonance(now);
+            let rig =
+                self.pattern_bank
+                    .evaluate_frame(&self.blueprint, &self.surface_state, &resonance);
+            self.lnx_bridge.set_pad_colors(rig.pad_leds);
             self.burst_bridge.publish_surface(&self.surface_state);
             if let Some(win) = &self.window {
                 win.set_title(&self.format_hud_title());
@@ -188,14 +206,28 @@ mod macos_window {
             } else {
                 "Burst:wait"
             };
+            let err_badge = if self.pattern_bank.last_error().is_some() {
+                "!ERR"
+            } else {
+                ""
+            };
             let state_badge = if self.surface_state.blackout {
                 " [BLACKOUT]"
             } else {
                 ""
             };
             format!(
-                "DarkNight [{} | {}] — {} | Cam: {} | Main: {}% | Dens: {}% | Accent: {}% | Floor: {}%{}",
-                lpd_badge, burst_badge, self.blueprint.name, cam_id, k1, k2, k3, k4, state_badge
+                "DarkNight [{} | {}] — Pat: {}{} | Cam: {} | Main: {}% | Dens: {}% | Accent: {}% | Floor: {}%{}",
+                lpd_badge,
+                burst_badge,
+                self.pattern_bank.active_name(),
+                err_badge,
+                cam_id,
+                k1,
+                k2,
+                k3,
+                k4,
+                state_badge
             )
         }
     }
@@ -311,9 +343,33 @@ mod macos_window {
                         win.request_redraw();
                     }
                 }
+                WindowEvent::ModifiersChanged(mods) => {
+                    self.shift_pressed = mods.state().shift_key();
+                }
                 WindowEvent::KeyboardInput { event, .. }
                     if event.state == ElementState::Pressed =>
                 {
+                    match event.physical_key {
+                        PhysicalKey::Code(KeyCode::Tab) => {
+                            let pat_cmd = if self.shift_pressed {
+                                PatternKeyCommand::Prev
+                            } else {
+                                PatternKeyCommand::Next
+                            };
+                            apply_pattern_key_command(&mut self.pattern_bank, pat_cmd);
+                            self.sync_bridges_and_hud();
+                            return;
+                        }
+                        PhysicalKey::Code(KeyCode::Digit0) => {
+                            apply_pattern_key_command(
+                                &mut self.pattern_bank,
+                                PatternKeyCommand::Bypass,
+                            );
+                            self.sync_bridges_and_hud();
+                            return;
+                        }
+                        _ => {}
+                    }
                     let cmd = match event.physical_key {
                         PhysicalKey::Code(KeyCode::Escape) => {
                             event_loop.exit();
@@ -365,21 +421,47 @@ mod macos_window {
                 }
                 WindowEvent::RedrawRequested => {
                     if let (Some(win), Some(ms)) = (&self.window, &self.metal_surface) {
+                        if self.last_reload_poll.elapsed() >= Duration::from_millis(250) {
+                            self.last_reload_poll = Instant::now();
+                            let reloaded = self.pattern_bank.poll_hot_reload();
+                            let cur_err = self.pattern_bank.last_error().map(str::to_string);
+                            if reloaded {
+                                println!(
+                                    "[hot-reload] active pattern: '{}'",
+                                    self.pattern_bank.active_name()
+                                );
+                                win.set_title(&self.format_hud_title());
+                            } else if cur_err != self.last_reported_error {
+                                if let Some(e) = &cur_err {
+                                    eprintln!("[luau error] {e}");
+                                }
+                                win.set_title(&self.format_hud_title());
+                            }
+                            self.last_reported_error = cur_err;
+                        }
+
                         let size = win.inner_size();
                         let now = self.now_us();
                         let resonance = self.burst_bridge.sample_resonance(now);
                         let aspect = (size.width.max(1) as f32) / (size.height.max(1) as f32);
-                        let u = derive_bunker_uniforms(
+                        let rig = self.pattern_bank.evaluate_frame(
+                            &self.blueprint,
+                            &self.surface_state,
+                            &resonance,
+                        );
+                        self.lnx_bridge.set_pad_colors(rig.pad_leds);
+                        let (u, rig_buf) = rig.to_gpu_buffers(
                             &self.blueprint,
                             &self.surface_state,
                             &resonance,
                             aspect,
                         );
-                        if let Err(err) = self.renderer.render_to_edr_surface(
+                        if let Err(err) = self.renderer.render_to_edr_surface_with_rig(
                             ms,
                             size.width,
                             size.height,
                             u.as_bytes(),
+                            rig_buf.as_bytes(),
                             0.48,
                         ) {
                             eprintln!("Metal frame error: {err}");
@@ -403,9 +485,17 @@ mod macos_window {
         )
         .context("failed to initialize MetalBunkerRenderer")?;
 
+        let mut pattern_bank =
+            PatternBank::load_dir(&cli.patterns_dir).unwrap_or_else(|_| PatternBank::empty());
+        if let Some(q) = &cli.pattern {
+            let _ = pattern_bank.select_by_query(q);
+        }
+
         println!(
-            "DarkNight Live EDR Window on '{}' | Controls: [1-4] Camera, [↑↓] Main Grid, [←→] Density, [[/]] Accent, [-/=] Floor Refl, [B] Blackout, [Space] Flash, [C] Send Cue, [R] Auto Release",
-            renderer.device_name()
+            "DarkNight Live EDR Window on '{}' | Pattern: '{}' ({} loaded) | Controls: [Tab/Shift+Tab] Pattern, [0] Bypass, [1-4] Camera, [↑↓] Main, [←→] Density, [[/]] Accent, [-/=] Floor, [B] Blackout, [Space] Flash, [C] Cue, [R] Auto Release",
+            renderer.device_name(),
+            pattern_bank.active_name(),
+            pattern_bank.len()
         );
 
         let event_loop = EventLoop::<LiveAppEvent>::with_user_event()
@@ -414,7 +504,9 @@ mod macos_window {
         event_loop.set_control_flow(ControlFlow::Poll);
         let boot_instant = Instant::now();
         let proxy_lnx = event_loop.create_proxy();
-        let initial_leds = derive_logical_pad_colors(&surface);
+        let initial_leds = pattern_bank
+            .evaluate_frame(&blueprint, &surface, &ResonanceInput::default())
+            .pad_leds;
         let lnx_bridge = spawn_lnx_lpd8_bridge(initial_leds, move |ev| {
             let _ = proxy_lnx.send_event(LiveAppEvent::Lnx(ev));
         });
@@ -437,12 +529,16 @@ mod macos_window {
             blueprint,
             renderer,
             surface_state: surface,
+            pattern_bank,
             lnx_bridge,
             burst_bridge,
             lpd8_connected: false,
             burst_connected: false,
             burst_disabled: cli.no_burst,
+            shift_pressed: false,
             boot_instant,
+            last_reload_poll: boot_instant,
+            last_reported_error: None,
             init_width: cli.width,
             init_height: cli.height,
             window: None,
@@ -473,15 +569,30 @@ fn main() -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         if let Some(out_png) = &cli.dump_frame {
-            dark_night::render_bunker_png(
-                &cli.club,
-                &cli.shaders_dir,
-                out_png,
-                cli.width,
-                cli.height,
-                &surface,
-                &night_core::ResonanceInput::default(),
-            )?;
+            if let Some(pat_query) = &cli.pattern {
+                let mut bank = night_script::PatternBank::load_dir(&cli.patterns_dir)?;
+                let _ = bank.select_by_query(pat_query);
+                dark_night::render_bunker_png_with_bank(
+                    &cli.club,
+                    &cli.shaders_dir,
+                    out_png,
+                    cli.width,
+                    cli.height,
+                    &surface,
+                    &night_core::ResonanceInput::default(),
+                    &mut bank,
+                )?;
+            } else {
+                dark_night::render_bunker_png(
+                    &cli.club,
+                    &cli.shaders_dir,
+                    out_png,
+                    cli.width,
+                    cli.height,
+                    &surface,
+                    &night_core::ResonanceInput::default(),
+                )?;
+            }
             println!("Saved Metal GPU frame: {}", out_png.display());
             return Ok(());
         }
@@ -497,6 +608,8 @@ fn main() -> Result<()> {
             cli.height,
             cli.burst,
             cli.no_burst,
+            &cli.patterns_dir,
+            &cli.pattern,
             &surface,
         );
         println!(

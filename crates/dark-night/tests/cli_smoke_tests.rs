@@ -61,3 +61,44 @@ fn req_m1_004_dumps_valid_png_frame_from_metal_gpu() {
     assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
     let _ = std::fs::remove_file(&out_png);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn req_m3a_003_renders_luau_pattern_to_png_and_switches_live_pattern_commands() {
+    let root = repo_root();
+    let mut bank =
+        night_script::PatternBank::load_dir(&root.join("patterns")).expect("load patterns");
+    dark_night::apply_pattern_key_command(&mut bank, dark_night::PatternKeyCommand::Next);
+    assert!(bank.active_name().contains("tunnel_chase"));
+
+    let out_png =
+        std::env::temp_dir().join(format!("dark-night-m3a-pat-{}.png", std::process::id()));
+    let _ = std::fs::remove_file(&out_png);
+
+    let surface = ControlSurfaceState::new();
+    let res = ResonanceInput {
+        time_origin_us: TimeUs(0),
+        playhead_time_us: TimeUs(1_200_000),
+        energy_rms: 0.5,
+        energy_peak: 0.8,
+        ..Default::default()
+    };
+    dark_night::render_bunker_png_with_bank(
+        &root.join("clubs/bunker.kdl"),
+        &root.join("shaders"),
+        &out_png,
+        240,
+        135,
+        &surface,
+        &res,
+        &mut bank,
+    )
+    .expect("render pattern PNG");
+
+    let bytes = std::fs::read(&out_png).expect("read pattern PNG");
+    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let _ = std::fs::remove_file(&out_png);
+
+    dark_night::apply_pattern_key_command(&mut bank, dark_night::PatternKeyCommand::Bypass);
+    assert_eq!(bank.active_name(), "off");
+}

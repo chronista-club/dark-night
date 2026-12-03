@@ -89,7 +89,7 @@ fn normalize3(v: [f32; 3], fallback: [f32; 3]) -> [f32; 3] {
     }
 }
 
-fn kelvin_to_linear_tint(kelvin: f64) -> [f32; 3] {
+pub(crate) fn kelvin_to_linear_tint(kelvin: f64) -> [f32; 3] {
     let k = safe_f32(kelvin, 5425.0).clamp(2500.0, 10_000.0);
     let t = (k - 5500.0) / 4500.0;
     let r = (1.0 - t * 0.16).clamp(0.75, 1.25);

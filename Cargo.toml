@@ -4,6 +4,7 @@ members = [
     "crates/night-core",
     "crates/night-rhi",
     "crates/night-graph",
+    "crates/night-script",
     "crates/dark-night",
 ]
 
@@ -17,6 +18,7 @@ repository = "https://github.com/chronista-club/dark-night"
 [workspace.dependencies]
 club-kdl = "0.17"
 club-unison = "2.4"
+mlua = { version = "0.12", features = ["luau"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
@@ -59,3 +61,4 @@ objc2-app-kit = { version = "0.3", features = ["NSView", "objc2-quartz-core"] }
 night-core = { path = "crates/night-core" }
 night-rhi = { path = "crates/night-rhi" }
 night-graph = { path = "crates/night-graph" }
+night-script = { path = "crates/night-script" }

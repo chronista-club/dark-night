@@ -5,6 +5,7 @@ pub mod blueprint;
 pub mod burst_resonance;
 pub mod eval;
 pub mod lpd8_midi;
+pub mod rig;
 pub mod surface;
 pub mod uniforms;
 
@@ -21,6 +22,10 @@ pub use eval::{EvaluatedSpaceEntity, EvaluatedSpaceFrame, ResonanceInput, TimeUs
 pub use lpd8_midi::{
     Lpd8InputEvent, Lpd8MidiMapper, Rgb8, derive_logical_pad_colors, encode_lpd8_led_sysex,
     encode_lpd8_program_get, swap_pad_rows,
+};
+pub use rig::{
+    BunkerRigGpuBuffer, CUSTOM_PARAM_COUNT, MAX_GRID_CELLS, RIG_GPU_BUFFER_BYTES, SceneRigState,
+    blend_knob_channel,
 };
 pub use surface::{ControlSurfaceState, KnobChannel, Lpd8Knob, Lpd8Pad};
 pub use uniforms::{BunkerGpuUniforms, derive_bunker_uniforms};

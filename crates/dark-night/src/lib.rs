@@ -14,12 +14,28 @@ use night_core::{
     TimeUs, evaluate_space,
 };
 use night_graph::{CompiledGraph, build_default_bunker_graph};
+use night_script::PatternBank;
 
 #[derive(Clone, Debug)]
 pub struct BootInspection {
     pub blueprint: SpaceBlueprint,
     pub initial_frame: EvaluatedSpaceFrame,
     pub compiled_graph: CompiledGraph,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PatternKeyCommand {
+    Next,
+    Prev,
+    Bypass,
+}
+
+pub fn apply_pattern_key_command(bank: &mut PatternBank, cmd: PatternKeyCommand) {
+    match cmd {
+        PatternKeyCommand::Next => bank.next_pattern(),
+        PatternKeyCommand::Prev => bank.prev_pattern(),
+        PatternKeyCommand::Bypass => bank.set_bypass(),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,6 +155,40 @@ pub fn render_bunker_png(
     let rgba = renderer
         .render_rgba8_frame(w, h, uniforms.as_bytes(), 0.48)
         .context("GPU offscreen bunker render failed")?;
+    save_rgba8_png(out_png, w, h, &rgba)
+}
+
+#[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
+pub fn render_bunker_png_with_bank(
+    club_path: &Path,
+    shaders_dir: &Path,
+    out_png: &Path,
+    width: u32,
+    height: u32,
+    surface: &ControlSurfaceState,
+    resonance: &ResonanceInput,
+    bank: &mut PatternBank,
+) -> Result<()> {
+    use night_rhi::metal::MetalBunkerRenderer;
+
+    let raw = std::fs::read_to_string(club_path)
+        .with_context(|| format!("failed to read club blueprint: {}", club_path.display()))?;
+    let blueprint = SpaceBlueprint::parse_kdl(&raw).context("failed to parse club blueprint")?;
+    let mut renderer = MetalBunkerRenderer::new(
+        &shaders_dir.join("bunker_scene.slang"),
+        &shaders_dir.join("hdr_post.slang"),
+    )
+    .context("failed to initialize MetalBunkerRenderer")?;
+
+    let w = width.max(1);
+    let h = height.max(1);
+    let rig = bank.evaluate_frame(&blueprint, surface, resonance);
+    let (uniforms, rig_buf) =
+        rig.to_gpu_buffers(&blueprint, surface, resonance, (w as f32) / (h as f32));
+    let rgba = renderer
+        .render_rgba8_frame_with_rig(w, h, uniforms.as_bytes(), rig_buf.as_bytes(), 0.48)
+        .context("GPU offscreen bunker pattern render failed")?;
     save_rgba8_png(out_png, w, h, &rgba)
 }
 
