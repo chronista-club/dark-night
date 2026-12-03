@@ -3,6 +3,7 @@
 
 pub mod blueprint;
 pub mod eval;
+pub mod lpd8_midi;
 pub mod surface;
 pub mod uniforms;
 
@@ -11,5 +12,9 @@ pub use blueprint::{
     SpaceBlueprint, SpaceEntity, parse_hex_srgb_to_linear,
 };
 pub use eval::{EvaluatedSpaceEntity, EvaluatedSpaceFrame, ResonanceInput, TimeUs, evaluate_space};
+pub use lpd8_midi::{
+    Lpd8InputEvent, Lpd8MidiMapper, Rgb8, derive_logical_pad_colors, encode_lpd8_led_sysex,
+    encode_lpd8_program_get, swap_pad_rows,
+};
 pub use surface::{ControlSurfaceState, KnobChannel, Lpd8Knob, Lpd8Pad};
 pub use uniforms::{BunkerGpuUniforms, derive_bunker_uniforms};

@@ -13,29 +13,34 @@
 - macOS（Apple Silicon Metal 対応 GPU）
 - Rust `1.85+`（`edition = "2024"` 対応ツールチェーン）
 - Khronos Slang CLI `slangc`（`PATH` 上、または環境変数 `SLANGC` でパス指定）
+- （任意・実機コントローラ利用時）`lnx-server` 常駐環境 + `AKAI LPD8 mk2`（`lnx` の `gear "lpd8"` 経由で自動接続。物理 CoreMIDI 直読みは行わない）
 
 ## Usage
 
-### 1. macOS ライブ試奏ウィンドウの起動（EDR HDR）
+### 1. macOS ライブ試奏ウィンドウの起動（EDR HDR + `lnx` LPD8 mk2 連携）
 
 ```bash
 cargo run --release -p dark-night
 ```
 
-#### キーボード試奏コントロール
+`lnx-server` が稼働しており `lpd8` が空いている場合、自動的に `DarkNight`（`client_id = "dark-night"`）へ割り当てられ、ウィンドウタイトルが `[LPD8:lnx]` に切り替わって実機パッドの RGB LED が点灯する（他アプリが `lpd8` を使用中の場合は勝手に奪わず待機するため、`lnx creare` から切り替えられる）。
 
-| キー | 対応 LPD8 操作 | 効果 |
+#### 実機 LPD8 mk2 / キーボード対応表
+
+| LPD8 操作子 | キーボード | 効果 |
 |---|---|---|
-| `1` / `2` / `3` / `4` | `P1`〜`P4` | カメラ切替（`wide` / `low-grid` / `silhouette` / `closeup`） |
-| `↑` / `↓` | `K1 (CeilingIntensity)` | 天井メイン 2 色の HDR 光量を増減 |
-| `←` / `→` | `K2 (GridDensity)` | 点灯するグリッドパネルの密度を増減 |
-| `[` / `]` | `K3 (AccentMix)` | アクセント 3 色（アンバー・シアン・クリムゾン）の出現率と輝度を増減 |
-| `-` / `=` | `K4 (FloorReflection)` | コンクリート床への天井映り込み（反射率・濡れ感）を増減 |
-| `,` / `.` | `K5 (ColorTemperature)` | 色温度シフト（暖色 ⇔ 寒色） |
-| `B` | `P5 (Blackout)` | 即時暗転トグル |
-| `Space` または `F` | `P6 (Flash)` | モメンタリ HDR 閃光トリガー |
-| `R` | `P8 (ReleaseOverrides)` | 手動ノブ Override を時定数付きで滑らかに解除 |
-| `Esc` | — | ウィンドウを終了 |
+| 上段 4 パッド (`P1`〜`P4`) | `1` / `2` / `3` / `4` | カメラ切替（`wide` / `low-grid` / `silhouette` / `closeup`） |
+| 下段 `P5` | `B` | 即時暗転（Blackout）トグル（点灯色：クリムゾン） |
+| 下段 `P6` | `Space` または `F` | モメンタリ HDR 閃光（Flash）トリガー |
+| 下段 `P7` | — | Cue 送出トリガー |
+| 下段 `P8` | `R` | 手動ノブ Override を時定数付きで滑らかに解除（Override 中アンバー点灯） |
+| `K1` ノブ | `↑` / `↓` | 天井メイン 2 色の HDR 光量 |
+| `K2` ノブ | `←` / `→` | 点灯するグリッドパネルの密度 |
+| `K3` ノブ | `[` / `]` | アクセント 3 色の出現率と輝度 |
+| `K4` ノブ | `-` / `=` | コンクリート床への天井映り込み（反射率・濡れ感） |
+| `K5` ノブ | `,` / `.` | 色温度シフト（暖色 ⇔ 寒色） |
+| `K6` / `K7` / `K8` ノブ | — | カメラ周回速度 / バンド共鳴感度 / マスターディマー |
+| — | `Esc` | ウィンドウを終了（LPD8 LED を消灯して `lnx` セッションを切断） |
 
 ### 2. オフスクリーン GPU PNG フレーム出力
 
