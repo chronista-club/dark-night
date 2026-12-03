@@ -11,7 +11,7 @@ settings:
     PRODUCT_BUNDLE_IDENTIFIER: club.chronista.darknight.vision
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
-    DEVELOPMENT_TEAM: "5Z5SGN8275"
+    DEVELOPMENT_TEAM: "3EQKG4B352"
     CODE_SIGN_STYLE: Automatic
     SWIFT_OBJC_BRIDGING_HEADER: DarkNightVision/Bridge/DarkNightVision-Bridging-Header.h
     HEADER_SEARCH_PATHS:
