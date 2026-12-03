@@ -492,10 +492,15 @@ impl OutboundSurfaceTracker {
             knob_unit(surface, Lpd8Knob::MasterDimmer)
         };
 
+        let has_active_mod = |k: Lpd8Knob| {
+            let ch = &surface.knobs[k as usize];
+            ch.overridden || ch.story_value.is_some()
+        };
+
         let ceiling_overridden = surface.blackout
-            || surface.knobs[Lpd8Knob::CeilingIntensity as usize].overridden
-            || surface.knobs[Lpd8Knob::GridDensity as usize].overridden
-            || surface.knobs[Lpd8Knob::AccentMix as usize].overridden;
+            || has_active_mod(Lpd8Knob::CeilingIntensity)
+            || has_active_mod(Lpd8Knob::GridDensity)
+            || has_active_mod(Lpd8Knob::AccentMix);
         let q_ceiling = (
             (k1 * dimmer * 1000.0).round() as i32,
             (k2 * 1000.0).round() as i32,
@@ -523,8 +528,7 @@ impl OutboundSurfaceTracker {
             });
         }
 
-        let floor_overridden =
-            surface.blackout || surface.knobs[Lpd8Knob::FloorReflection as usize].overridden;
+        let floor_overridden = surface.blackout || has_active_mod(Lpd8Knob::FloorReflection);
         let q_floor = ((k4 * dimmer * 1000.0).round() as i32, floor_overridden);
         if floor_overridden && self.last_floor_key != Some(q_floor) {
             self.last_floor_key = Some(q_floor);

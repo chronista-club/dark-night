@@ -57,8 +57,8 @@
 
 ### REQ-M3A-004: 実機ライブウィンドウでのパターン再生・編集ホットリロード確認
 **Acceptance Criteria:**
-- [ ] `cargo run --release -p dark-night` 起動中、`Tab` で天井 112 枚マトリクスの動きパターンが切り替わり、`.luau` ファイルを編集保存するとビルドなしで即座に画面と LPD8 RGB LED に反映される（実機確認待ち）。
+- [x] `cargo run --release -p dark-night` 起動中、`Tab` で天井 112 枚マトリクスの動きパターンが切り替わり、`.luau` ファイルを編集保存するとビルドなしで即座に画面と LPD8 RGB LED に反映される（実機確認完了 `mem_1ChebH2D32xdtGPfSmxYMm`）。
 
 ## Status log
 
-- 2026-12-03: 初版作成（`mem_1Cheargo4MacqAumj39Hhg`, `mem_1ChebH2D32xdtGPfSmxYMm` に基づく `night-script` Luau パターン基盤仕様）。
+- 2026-12-03: 初版作成・実機パターン再生＆ホットリロード確認完了（`mem_1Cheargo4MacqAumj39Hhg`, `mem_1ChebH2D32xdtGPfSmxYMm`）。
