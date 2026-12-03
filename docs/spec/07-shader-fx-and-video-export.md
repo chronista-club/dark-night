@@ -46,7 +46,7 @@
 ### REQ-M3C-003: 決定論的 Metal オフスクリーン → `ffmpeg` MP4 動画書き出し
 **Acceptance Criteria:**
 - [x] `--record <out.mp4>`（および `export_story_mp4` API）が固定 `TimeUs` ステップで `StoryPlayer` と `PatternBank` を駆動し、有効な MP4 動画ファイルを生成できる。
-- [ ] 生成された 32 秒サンプル動画および実機ウィンドウでの新規パターン表示を目視確認できる（確認待ち）。
+- [x] 生成された 32 秒サンプル動画および実機ウィンドウでの新規パターン表示を目視確認できる（`mem_1Chei4L2oBseVaK75qKouP` にて確認・SNS 共有完了）。
 
 ## Status log
 

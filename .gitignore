@@ -2,6 +2,10 @@
 /.build
 /recordings
 *.mp4
+/visionos/Build
+/visionos/Libs
+/visionos/DarkNightVision.xcodeproj
+/visionos/DarkNightVision/Generated
 .DS_Store
 .vp/
 *.xcuserdata

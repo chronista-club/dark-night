@@ -9,6 +9,7 @@ pub mod rig;
 pub mod story;
 pub mod surface;
 pub mod uniforms;
+pub mod vision_sync;
 
 pub use blueprint::{
     AmbientSpec, BlueprintError, CameraRigSpec, GridPaletteSpec, GridSpec, LightSpec, ShaderSpec,
@@ -34,3 +35,4 @@ pub use story::{
 };
 pub use surface::{ControlSurfaceState, KnobChannel, Lpd8Knob, Lpd8Pad};
 pub use uniforms::{BunkerGpuUniforms, derive_bunker_uniforms};
+pub use vision_sync::{DNVP_PACKET_BYTES, DnvpPacket, EyeViewPose};

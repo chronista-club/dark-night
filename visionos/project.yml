@@ -1,0 +1,60 @@
+name: DarkNightVision
+options:
+  bundleIdPrefix: club.chronista
+  deploymentTarget:
+    visionOS: "26.0"
+  xcodeVersion: "16.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    PRODUCT_BUNDLE_IDENTIFIER: club.chronista.darknight.vision
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: "5Z5SGN8275"
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_OBJC_BRIDGING_HEADER: DarkNightVision/Bridge/DarkNightVision-Bridging-Header.h
+    HEADER_SEARCH_PATHS:
+      - $(PROJECT_DIR)/DarkNightVision/Bridge
+    OTHER_LDFLAGS:
+      - -lc++
+
+targets:
+  DarkNightVision:
+    type: application
+    platform: visionOS
+    sources:
+      - path: DarkNightVision
+        excludes:
+          - "**/*.h"
+    info:
+      path: DarkNightVision/Info.plist
+      properties:
+        CFBundleDisplayName: DarkNight
+        UIApplicationSceneManifest:
+          UIApplicationPreferredDefaultSceneSessionRole: UIWindowSceneSessionRoleApplication
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations: {}
+        NSWorldSensingUsageDescription: "DarkNight uses head pose tracking to anchor you 1:1 inside the subterranean bunker."
+        NSLocalNetworkUsageDescription: "DarkNight receives live LPD8 and FloorBurst spatial performance packets from your Mac."
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "7"
+        EXCLUDED_ARCHS[sdk=xrsimulator*]: x86_64
+      configs:
+        Debug:
+          LIBRARY_SEARCH_PATHS[sdk=xrsimulator*]:
+            - $(PROJECT_DIR)/Libs/sim
+          LIBRARY_SEARCH_PATHS[sdk=xros*]:
+            - $(PROJECT_DIR)/Libs/device
+          OTHER_LDFLAGS:
+            - -lnight_ffi
+            - -lc++
+        Release:
+          LIBRARY_SEARCH_PATHS[sdk=xrsimulator*]:
+            - $(PROJECT_DIR)/Libs/sim
+          LIBRARY_SEARCH_PATHS[sdk=xros*]:
+            - $(PROJECT_DIR)/Libs/device
+          OTHER_LDFLAGS:
+            - -lnight_ffi
+            - -lc++
