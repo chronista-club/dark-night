@@ -1,0 +1,15 @@
+[package]
+name = "night-script"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "DarkNight Luau スクリプティング＆無停止ホットリロード・パターンエンジン"
+
+[dependencies]
+night-core.workspace = true
+mlua.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3.15"

@@ -18,6 +18,7 @@ path = "src/lib.rs"
 night-core.workspace = true
 night-rhi.workspace = true
 night-graph.workspace = true
+night-script.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 club-unison.workspace = true

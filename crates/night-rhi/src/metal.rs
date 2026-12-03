@@ -32,6 +32,9 @@ struct CachedTexture2D {
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
 }
 
+pub const RIG_BUFFER_LEN: usize = 2816;
+static ZERO_RIG_BYTES: [u8; RIG_BUFFER_LEN] = [0u8; RIG_BUFFER_LEN];
+
 struct TwoPassEncodeParams<'a> {
     hdr_tex: &'a ProtocolObject<dyn MTLTexture>,
     dst_tex: &'a ProtocolObject<dyn MTLTexture>,
@@ -39,6 +42,7 @@ struct TwoPassEncodeParams<'a> {
     width: u32,
     height: u32,
     scene_uniform_bytes: &'a [u8; 256],
+    scene_rig_bytes: &'a [u8; RIG_BUFFER_LEN],
     bloom_intensity: f32,
     edr_output: bool,
 }
@@ -255,9 +259,12 @@ impl MetalBunkerRenderer {
             .ok_or_else(|| RhiError::BackendError("failed to create Pass 1 encoder".to_string()))?;
         enc1.setRenderPipelineState(&self.scene_pipeline);
         let u_ptr = NonNull::new(params.scene_uniform_bytes.as_ptr() as *mut c_void).unwrap();
+        let rig_ptr = NonNull::new(params.scene_rig_bytes.as_ptr() as *mut c_void).unwrap();
         unsafe {
             enc1.setVertexBytes_length_atIndex(u_ptr, 256, 0);
             enc1.setFragmentBytes_length_atIndex(u_ptr, 256, 0);
+            enc1.setVertexBytes_length_atIndex(rig_ptr, RIG_BUFFER_LEN, 1);
+            enc1.setFragmentBytes_length_atIndex(rig_ptr, RIG_BUFFER_LEN, 1);
             enc1.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
         enc1.endEncoding();
@@ -302,6 +309,23 @@ impl MetalBunkerRenderer {
         scene_uniform_bytes: &[u8; 256],
         bloom_intensity: f32,
     ) -> Result<Vec<u8>, RhiError> {
+        self.render_rgba8_frame_with_rig(
+            width,
+            height,
+            scene_uniform_bytes,
+            &ZERO_RIG_BYTES,
+            bloom_intensity,
+        )
+    }
+
+    pub fn render_rgba8_frame_with_rig(
+        &mut self,
+        width: u32,
+        height: u32,
+        scene_uniform_bytes: &[u8; 256],
+        scene_rig_bytes: &[u8; RIG_BUFFER_LEN],
+        bloom_intensity: f32,
+    ) -> Result<Vec<u8>, RhiError> {
         let w = width.max(1);
         let h = height.max(1);
         let hdr_tex = self.ensure_hdr_scene_texture(w, h)?;
@@ -320,6 +344,7 @@ impl MetalBunkerRenderer {
                     width: w,
                     height: h,
                     scene_uniform_bytes,
+                    scene_rig_bytes,
                     bloom_intensity,
                     edr_output: false,
                 },
@@ -387,6 +412,25 @@ impl MetalBunkerRenderer {
         scene_uniform_bytes: &[u8; 256],
         bloom_intensity: f32,
     ) -> Result<(), RhiError> {
+        self.render_to_edr_surface_with_rig(
+            surface,
+            width,
+            height,
+            scene_uniform_bytes,
+            &ZERO_RIG_BYTES,
+            bloom_intensity,
+        )
+    }
+
+    pub fn render_to_edr_surface_with_rig(
+        &mut self,
+        surface: &MetalWindowSurface,
+        width: u32,
+        height: u32,
+        scene_uniform_bytes: &[u8; 256],
+        scene_rig_bytes: &[u8; RIG_BUFFER_LEN],
+        bloom_intensity: f32,
+    ) -> Result<(), RhiError> {
         let w = width.max(1);
         let h = height.max(1);
         let hdr_tex = self.ensure_hdr_scene_texture(w, h)?;
@@ -408,6 +452,7 @@ impl MetalBunkerRenderer {
                     width: w,
                     height: h,
                     scene_uniform_bytes,
+                    scene_rig_bytes,
                     bloom_intensity,
                     edr_output: true,
                 },

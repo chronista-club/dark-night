@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use night_core::{
-    ControlSurfaceState, Lpd8Knob, Lpd8Pad, ResonanceInput, SpaceBlueprint, TimeUs,
+    ControlSurfaceState, Lpd8Knob, Lpd8Pad, ResonanceInput, SceneRigState, SpaceBlueprint, TimeUs,
     derive_bunker_uniforms,
 };
 use night_rhi::metal::MetalBunkerRenderer;
@@ -88,5 +88,41 @@ fn req_m1_004_renders_bunker_on_native_metal_gpu_with_floor_reflection_and_black
     assert!(
         blackout_luma < 1.0,
         "blackout must drop entire frame to near-zero luma (got {blackout_luma})"
+    );
+
+    // 4. REQ-M3A-001: Per-cell SceneRigState matrix illuminates both overhead ceiling AND wet floor reflection!
+    let fresh_surface = ControlSurfaceState::new();
+    let res = ResonanceInput::default();
+    let mut all_off_rig = SceneRigState::from_baseline(&bp, &fresh_surface, &res);
+    all_off_rig.set_cell_mode(1.0);
+    all_off_rig.clear_cells([0.0, 0.0, 0.0], 1.0);
+    let (u_off, rig_off) = all_off_rig.to_gpu_buffers(&bp, &fresh_surface, &res, aspect);
+    let off_pixels = renderer
+        .render_rgba8_frame_with_rig(w, h, u_off.as_bytes(), rig_off.as_bytes(), 0.45)
+        .expect("render all-off cell matrix");
+
+    let mut pattern_rig = all_off_rig.clone();
+    for r in 4..10 {
+        for c in 1..7 {
+            pattern_rig.set_cell(r, c, [0.4, 5.5, 7.5], 1.0);
+        }
+    }
+    let (u_pat, rig_pat) = pattern_rig.to_gpu_buffers(&bp, &fresh_surface, &res, aspect);
+    let pat_pixels = renderer
+        .render_rgba8_frame_with_rig(w, h, u_pat.as_bytes(), rig_pat.as_bytes(), 0.45)
+        .expect("render lit cell matrix");
+
+    let off_ceil = region_mean_luma(&off_pixels, w, 8..60);
+    let pat_ceil = region_mean_luma(&pat_pixels, w, 8..60);
+    let off_floor = region_mean_luma(&off_pixels, w, 120..172);
+    let pat_floor = region_mean_luma(&pat_pixels, w, 120..172);
+
+    assert!(
+        pat_ceil > off_ceil + 25.0,
+        "cell matrix must light overhead ceiling panels (off={off_ceil}, pat={pat_ceil})"
+    );
+    assert!(
+        pat_floor > off_floor + 3.0,
+        "cell matrix pattern must reflect onto wet concrete floor (off={off_floor}, pat={pat_floor})"
     );
 }
