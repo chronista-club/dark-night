@@ -86,10 +86,11 @@ mod macos_window {
     use std::time::Instant;
 
     use anyhow::{Context, Result};
+    use dark_night::lnx_bridge::{BridgeUiNotification, LnxBridgeHandle, spawn_lnx_lpd8_bridge};
     use dark_night::{LiveKeyCommand, apply_live_key_command};
     use night_core::{
-        ControlSurfaceState, Lpd8Knob, ResonanceInput, SpaceBlueprint, TimeUs,
-        derive_bunker_uniforms,
+        ControlSurfaceState, Lpd8InputEvent, Lpd8Knob, ResonanceInput, SpaceBlueprint, TimeUs,
+        derive_bunker_uniforms, derive_logical_pad_colors,
     };
     use night_rhi::metal::{MetalBunkerRenderer, MetalWindowSurface};
     use winit::application::ApplicationHandler;
@@ -106,6 +107,8 @@ mod macos_window {
         blueprint: SpaceBlueprint,
         renderer: MetalBunkerRenderer,
         surface_state: ControlSurfaceState,
+        lnx_bridge: LnxBridgeHandle,
+        lpd8_connected: bool,
         boot_instant: Instant,
         init_width: u32,
         init_height: u32,
@@ -121,6 +124,15 @@ mod macos_window {
                 .as_micros()
                 .min(i64::MAX as u128) as i64;
             TimeUs(us)
+        }
+
+        fn sync_leds_and_hud(&self) {
+            self.lnx_bridge
+                .set_pad_colors(derive_logical_pad_colors(&self.surface_state));
+            if let Some(win) = &self.window {
+                win.set_title(&self.format_hud_title());
+                win.request_redraw();
+            }
         }
 
         fn format_hud_title(&self) -> String {
@@ -142,19 +154,24 @@ mod macos_window {
                 as i32;
             let k4 = (self.surface_state.knobs[Lpd8Knob::FloorReflection as usize].value * 100.0)
                 .round() as i32;
+            let lpd_badge = if self.lpd8_connected {
+                "LPD8:lnx"
+            } else {
+                "LPD8:wait"
+            };
             let state_badge = if self.surface_state.blackout {
                 " [BLACKOUT]"
             } else {
                 ""
             };
             format!(
-                "DarkNight — {} | Cam[1-4]: {} | Main[↑↓]: {}% | Dens[←→]: {}% | Accent[[/]]: {}% | Floor[-/=]: {}%{}",
-                self.blueprint.name, cam_id, k1, k2, k3, k4, state_badge
+                "DarkNight [{}] — {} | Cam: {} | Main: {}% | Dens: {}% | Accent: {}% | Floor: {}%{}",
+                lpd_badge, self.blueprint.name, cam_id, k1, k2, k3, k4, state_badge
             )
         }
     }
 
-    impl ApplicationHandler for BunkerLiveApp {
+    impl ApplicationHandler<BridgeUiNotification> for BunkerLiveApp {
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
             if self.window.is_some() {
                 return;
@@ -201,6 +218,30 @@ mod macos_window {
             }
             win.request_redraw();
             self.window = Some(win);
+        }
+
+        fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: BridgeUiNotification) {
+            match event {
+                BridgeUiNotification::Connected => {
+                    self.lpd8_connected = true;
+                    self.sync_leds_and_hud();
+                }
+                BridgeUiNotification::Disconnected => {
+                    self.lpd8_connected = false;
+                    if let Some(win) = &self.window {
+                        win.set_title(&self.format_hud_title());
+                    }
+                }
+                BridgeUiNotification::Input(Lpd8InputEvent::Knob { knob, normalized }) => {
+                    self.surface_state.turn_knob(knob, normalized);
+                    self.sync_leds_and_hud();
+                }
+                BridgeUiNotification::Input(Lpd8InputEvent::Pad(pad)) => {
+                    let now = self.now_us();
+                    self.surface_state.hit_pad(pad, now);
+                    self.sync_leds_and_hud();
+                }
+            }
         }
 
         fn window_event(
@@ -268,10 +309,7 @@ mod macos_window {
                     if let Some(c) = cmd {
                         let now = self.now_us();
                         apply_live_key_command(&mut self.surface_state, c, now);
-                        if let Some(win) = &self.window {
-                            win.set_title(&self.format_hud_title());
-                            win.request_redraw();
-                        }
+                        self.sync_leds_and_hud();
                     }
                 }
                 WindowEvent::RedrawRequested => {
@@ -323,12 +361,22 @@ mod macos_window {
             renderer.device_name()
         );
 
-        let event_loop = EventLoop::new().context("failed to create winit EventLoop")?;
+        let event_loop = EventLoop::<BridgeUiNotification>::with_user_event()
+            .build()
+            .context("failed to create winit EventLoop")?;
         event_loop.set_control_flow(ControlFlow::Poll);
+        let proxy = event_loop.create_proxy();
+        let initial_leds = derive_logical_pad_colors(&surface);
+        let lnx_bridge = spawn_lnx_lpd8_bridge(initial_leds, move |ev| {
+            let _ = proxy.send_event(ev);
+        });
+
         let mut app = BunkerLiveApp {
             blueprint,
             renderer,
             surface_state: surface,
+            lnx_bridge,
+            lpd8_connected: false,
             boot_instant: Instant::now(),
             init_width: cli.width,
             init_height: cli.height,
