@@ -42,6 +42,8 @@ pub struct KnobChannel {
     pub value: f64,
     pub overridden: bool,
     pub released_from: Option<(f64, TimeUs)>,
+    #[serde(default)]
+    pub story_value: Option<f64>,
 }
 
 impl KnobChannel {
@@ -50,6 +52,7 @@ impl KnobChannel {
             value,
             overridden: false,
             released_from: None,
+            story_value: None,
         }
     }
 }
@@ -117,20 +120,62 @@ impl ControlSurfaceState {
         } else {
             fallback
         };
+        let prev_story = self.knobs[idx].story_value;
         self.knobs[idx] = KnobChannel {
             value: sanitized,
             overridden: true,
             released_from: None,
+            story_value: prev_story,
         };
     }
 
-    pub fn nudge_knob(&mut self, knob: Lpd8Knob, delta: f64) {
+    /// Sets non-overriding Story automation value (`0.0..=1.0`) without lighting `P8` override LED
+    /// or clobbering active manual LPD8 overrides.
+    pub fn set_story_knob(&mut self, knob: Lpd8Knob, raw_value: f64) {
+        if !raw_value.is_finite() {
+            return;
+        }
         let idx = knob as usize;
-        let current = if self.knobs[idx].value.is_finite() {
-            self.knobs[idx].value.clamp(0.0, 1.0)
+        self.knobs[idx].story_value = Some(raw_value.clamp(0.0, 1.0));
+    }
+
+    pub fn clear_story_knobs(&mut self) {
+        for ch in &mut self.knobs {
+            ch.story_value = None;
+        }
+    }
+
+    /// Resets manual `overridden` and `released_from` flags across all 8 knob channels
+    /// (used when finishing a Live Capture so replaying the captured Story is not masked).
+    pub fn clear_manual_overrides(&mut self) {
+        for (idx, ch) in self.knobs.iter_mut().enumerate() {
+            if ch.overridden || ch.released_from.is_some() {
+                ch.overridden = false;
+                ch.released_from = None;
+                ch.value = DEFAULT_KNOB_VALUES[idx];
+            }
+        }
+    }
+
+    pub fn effective_knob_unit(&self, knob: Lpd8Knob) -> f64 {
+        let idx = knob as usize;
+        let ch = &self.knobs[idx];
+        let raw = if ch.overridden {
+            ch.value
+        } else if let Some(sv) = ch.story_value {
+            sv
+        } else {
+            ch.value
+        };
+        if raw.is_finite() {
+            raw.clamp(0.0, 1.0)
         } else {
             DEFAULT_KNOB_VALUES[idx]
-        };
+        }
+    }
+
+    pub fn nudge_knob(&mut self, knob: Lpd8Knob, delta: f64) {
+        let current = self.effective_knob_unit(knob);
         let step = if delta.is_finite() { delta } else { 0.0 };
         self.turn_knob(knob, (current + step).clamp(0.0, 1.0));
     }

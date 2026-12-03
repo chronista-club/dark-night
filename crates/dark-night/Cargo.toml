@@ -32,3 +32,6 @@ lnx-client.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 coremidi.workspace = true
+
+[dev-dependencies]
+tempfile = "3.15"

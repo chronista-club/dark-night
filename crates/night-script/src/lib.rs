@@ -87,12 +87,7 @@ impl UserData for ScriptInput {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("knob", |_, this, idx: usize| {
             if (1..=8).contains(&idx) {
-                let v = this.surface.knobs[idx - 1].value;
-                Ok(if v.is_finite() {
-                    v.clamp(0.0, 1.0)
-                } else {
-                    0.0
-                })
+                Ok(this.surface.effective_knob_unit(ALL_KNOBS[idx - 1]))
             } else {
                 Ok(0.0)
             }

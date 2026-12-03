@@ -1,7 +1,7 @@
 # 01. Getting Started — DarkNight 起動・ライブ試奏・検証ガイド
 
 > **Status**: Active
-> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 02 (`docs/spec/02-bunker-metal-renderer.md`), spec 03 (`docs/spec/03-lnx-lpd8-bridge.md`), spec 04 (`docs/spec/04-floor-burst-resonance.md`), spec 05 (`docs/spec/05-luau-script-patterns.md`)
+> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 02 (`docs/spec/02-bunker-metal-renderer.md`), spec 03 (`docs/spec/03-lnx-lpd8-bridge.md`), spec 04 (`docs/spec/04-floor-burst-resonance.md`), spec 05 (`docs/spec/05-luau-script-patterns.md`), spec 06 (`docs/spec/06-story-and-capture.md`)
 > **対象**: `Cargo.toml`, `clubs/bunker.kdl`, `shaders/`, `crates/dark-night`
 
 ## Overview
@@ -31,9 +31,13 @@ cargo run --release -p dark-night -- --no-burst
 # 初期 Luau パターン名（部分一致可）またはカスタムパターンフォルダを指定して起動する場合
 cargo run --release -p dark-night -- --pattern tunnel_chase
 cargo run --release -p dark-night -- --patterns-dir ./patterns
+
+# Story シーケンス（stories/bunker_session.kdl）を起動と同時に自動再生する場合
+cargo run --release -p dark-night -- --story stories/bunker_session.kdl --autoplay
 ```
 
 - **Luau パターン再生 ＆ 無停止ホットリロード**: `patterns/*.luau` をエディタや AI エージェントで書き換えて保存すると、`DarkNight` を再ビルドせずに即座に天井 112 枚マトリクスの動き・床面反射・モノリス挙動・LPD8 パッド色が切り替わる（`Tab` / `Shift+Tab` で再生パターンを切り替え可能）。
+- **`story.kdl` 自動進行 ＆ LPD8 ライブキャプチャ**: `P` キーで Story（既定 `stories/bunker_session.kdl`）を再生するとパターン・カメラ・ノブカーブが自動展開し、その上からいつでも LPD8 で Partial Override（`P8` で復帰）できる。`G` キーで手弾き演奏のキャプチャ録音を開始・停止すると `stories/captured_latest.kdl` に保存され、そのまま `P` キーでループ再生できる。
 
 - **`lnx` 連携**: `lnx-server` が稼働しており `lpd8` が空いている場合、自動的に `DarkNight`（`client_id = "dark-night"`）へ割り当てられ、タイトルが `[LPD8:lnx]` となって実機パッドの RGB LED が点灯する。
 - **`floor-burst` 共鳴**: `floor-burst` に接続するとタイトルが `[Burst:live]` となり、`Ladyland` や `floor-burst feed` から流れる音の `.energy` / `.pulse` / `.cue` に天井グリッドと床面反射が実時間 `TimeUs` で共鳴する（二重再生防止のため `DarkNight` 自身はスピーカー出力を行わない）。
@@ -54,6 +58,8 @@ cargo run --release -p dark-night -- --patterns-dir ./patterns
 | `K5` ノブ | `,` / `.` | 色温度シフト（暖色 ⇔ 寒色） |
 | `K6` / `K7` / `K8` ノブ | — | カメラ周回速度 / バンド共鳴感度 / マスターディマー |
 | — | `Tab` / `Shift+Tab` | 次の `.luau` パターンへ切替 / 前の `.luau` パターンへ切替（`0` キーでスクリプト OFF 素通し） |
+| — | `P` / `Backspace` | `story.kdl` シーケンスの再生・一時停止 / 先頭（`0.0s`）へ頭出し |
+| — | `G` | LPD8 ライブキャプチャ録音 開始 / 停止（停止時に `stories/captured_latest.kdl` へ保存して即時ロード） |
 | — | `Esc` | ウィンドウを終了（LPD8 LED を消灯して `lnx` セッションを切断） |
 
 ### 2. オフスクリーン GPU PNG フレーム出力

@@ -3,6 +3,7 @@
 
 pub mod burst_bridge;
 pub mod lnx_bridge;
+pub mod story_session;
 
 use std::fs::File;
 use std::io::BufWriter;

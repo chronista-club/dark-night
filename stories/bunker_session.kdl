@@ -1,0 +1,31 @@
+// DarkNight Origin Story Showcase — "Bunker Session" (16s Loop)
+// Press [P] in DarkNight to play/pause, or edit & save to hot-reload live!
+// Touch any LPD8 knob during playback to Partial Override; press [P8] / [R] to smoothly rejoin.
+
+story "bunker-session" loop=#true duration=16.0 {
+    // Scene 1: Atmospheric Awakening (Wide Shot)
+    clip at=0.0 pattern="01_bunker_breathe" camera="wide"
+    curve knob=1 start=0.0 end=3.8 from=0.18 to=0.86
+    curve knob=4 start=0.0 end=3.8 from=0.30 to=0.65
+
+    // Scene 2: Low-Angle Tunnel Chase Across Wet Concrete
+    clip at=4.0 pattern="02_tunnel_chase" camera="low-grid"
+    curve knob=2 start=4.0 end=7.6 from=0.28 to=0.88
+    curve knob=3 start=4.0 end=7.6 from=0.20 to=0.85
+    curve knob=4 start=4.0 end=7.6 from=0.65 to=0.92
+
+    // Pre-drop breath cut (0.2s sudden blackout) -> Drop impact at 8.0s!
+    event at=7.80 pad="blackout"
+    event at=8.00 pad="blackout"
+    event at=8.00 pad="flash"
+
+    // Scene 3: Silhouette Drop & Radial Shockwave
+    clip at=8.0 pattern="03_radial_ripple" camera="silhouette" cue="drop"
+    curve knob=1 start=8.0 end=11.8 from=0.92 to=0.68
+    curve knob=3 start=8.0 end=11.8 from=0.85 to=0.35
+
+    // Scene 4: Closeup Architectural Matrix
+    clip at=12.0 pattern="04_spectrum_matrix" camera="closeup"
+    curve knob=2 start=12.0 end=15.8 from=0.35 to=0.85
+    curve knob=5 start=12.0 end=15.8 from=0.20 to=0.80
+}

@@ -71,8 +71,7 @@ fn sanitize_finite(v: f64, fallback: f64) -> f64 {
 }
 
 pub(crate) fn knob_unit(surface: &ControlSurfaceState, knob: Lpd8Knob) -> f64 {
-    let idx = knob as usize;
-    sanitize_unit_with(surface.knobs[idx].value, DEFAULT_KNOB_VALUES[idx])
+    surface.effective_knob_unit(knob)
 }
 
 fn blend_released(
@@ -96,13 +95,17 @@ pub(crate) fn resolve_channel_value(
     map_manual: impl Fn(f64) -> f64,
     playhead: TimeUs,
 ) -> f64 {
+    let story_or_auto = match channel.story_value {
+        Some(sv) if sv.is_finite() => map_manual(sv.clamp(0.0, 1.0)),
+        _ => auto_target,
+    };
     if channel.overridden {
         map_manual(sanitize_unit_with(channel.value, default_knob))
     } else if let Some((prev_knob, rel_at)) = channel.released_from {
         let manual_val = map_manual(sanitize_unit_with(prev_knob, default_knob));
-        blend_released(auto_target, manual_val, rel_at, playhead)
+        blend_released(story_or_auto, manual_val, rel_at, playhead)
     } else {
-        auto_target
+        story_or_auto
     }
 }
 

@@ -72,6 +72,18 @@ struct Cli {
     /// Optional initial pattern name substring (or 'off' to bypass scripts)
     #[arg(long)]
     pattern: Option<String>,
+
+    /// Path to hot-reloadable story.kdl sequence file
+    #[arg(long, default_value = "stories/bunker_session.kdl")]
+    story: PathBuf,
+
+    /// Start story.kdl playback automatically on launch
+    #[arg(long)]
+    autoplay: bool,
+
+    /// Output path for live LPD8 performance capture ([G] key)
+    #[arg(long, default_value = "stories/captured_latest.kdl")]
+    capture_out: PathBuf,
 }
 
 fn configure_initial_surface(cli: &Cli) -> ControlSurfaceState {
@@ -107,6 +119,7 @@ mod macos_window {
         BurstBridgeHandle, BurstUiNotification, spawn_floor_burst_bridge,
     };
     use dark_night::lnx_bridge::{BridgeUiNotification, LnxBridgeHandle, spawn_lnx_lpd8_bridge};
+    use dark_night::story_session::StorySession;
     use dark_night::{
         LiveKeyCommand, PatternKeyCommand, apply_live_key_command, apply_pattern_key_command,
     };
@@ -136,6 +149,7 @@ mod macos_window {
         renderer: MetalBunkerRenderer,
         surface_state: ControlSurfaceState,
         pattern_bank: PatternBank,
+        story_session: StorySession,
         lnx_bridge: LnxBridgeHandle,
         burst_bridge: BurstBridgeHandle,
         lpd8_connected: bool,
@@ -145,6 +159,7 @@ mod macos_window {
         boot_instant: Instant,
         last_reload_poll: Instant,
         last_reported_error: Option<String>,
+        last_story_error: Option<String>,
         init_width: u32,
         init_height: u32,
         window: Option<Window>,
@@ -159,6 +174,18 @@ mod macos_window {
                 .as_micros()
                 .min(i64::MAX as u128) as i64;
             TimeUs(us)
+        }
+
+        fn active_camera_id(&self) -> &str {
+            let cam_idx = self
+                .surface_state
+                .active_camera_index
+                .min(self.blueprint.cameras.len().saturating_sub(1));
+            self.blueprint
+                .cameras
+                .get(cam_idx)
+                .map(|c| c.id.as_str())
+                .unwrap_or("wide")
         }
 
         fn sync_bridges_and_hud(&mut self) {
@@ -176,23 +203,24 @@ mod macos_window {
         }
 
         fn format_hud_title(&self) -> String {
-            let cam_idx = self
+            let local_now = self.now_us();
+            let cam_id = self.active_camera_id();
+            let k1 = (self
                 .surface_state
-                .active_camera_index
-                .min(self.blueprint.cameras.len().saturating_sub(1));
-            let cam_id = self
-                .blueprint
-                .cameras
-                .get(cam_idx)
-                .map(|c| c.id.as_str())
-                .unwrap_or("wide");
-            let k1 = (self.surface_state.knobs[Lpd8Knob::CeilingIntensity as usize].value * 100.0)
+                .effective_knob_unit(Lpd8Knob::CeilingIntensity)
+                * 100.0)
                 .round() as i32;
-            let k2 = (self.surface_state.knobs[Lpd8Knob::GridDensity as usize].value * 100.0)
+            let k2 = (self
+                .surface_state
+                .effective_knob_unit(Lpd8Knob::GridDensity)
+                * 100.0)
                 .round() as i32;
-            let k3 = (self.surface_state.knobs[Lpd8Knob::AccentMix as usize].value * 100.0).round()
+            let k3 = (self.surface_state.effective_knob_unit(Lpd8Knob::AccentMix) * 100.0).round()
                 as i32;
-            let k4 = (self.surface_state.knobs[Lpd8Knob::FloorReflection as usize].value * 100.0)
+            let k4 = (self
+                .surface_state
+                .effective_knob_unit(Lpd8Knob::FloorReflection)
+                * 100.0)
                 .round() as i32;
             let lpd_badge = if self.lpd8_connected {
                 "LPD8:lnx"
@@ -211,17 +239,19 @@ mod macos_window {
             } else {
                 ""
             };
+            let story_badge = self.story_session.hud_badge(local_now);
             let state_badge = if self.surface_state.blackout {
                 " [BLACKOUT]"
             } else {
                 ""
             };
             format!(
-                "DarkNight [{} | {}] — Pat: {}{} | Cam: {} | Main: {}% | Dens: {}% | Accent: {}% | Floor: {}%{}",
+                "DarkNight [{} | {}] — Pat: {}{}{} | Cam: {} | Main: {}% | Dens: {}% | Accent: {}% | Floor: {}%{}",
                 lpd_badge,
                 burst_badge,
                 self.pattern_bank.active_name(),
                 err_badge,
+                story_badge,
                 cam_id,
                 k1,
                 k2,
@@ -297,12 +327,16 @@ mod macos_window {
                     knob,
                     normalized,
                 })) => {
+                    let local_now = self.now_us();
                     self.surface_state.turn_knob(knob, normalized);
+                    self.story_session.on_knob(knob, normalized, local_now);
                     self.sync_bridges_and_hud();
                 }
                 LiveAppEvent::Lnx(BridgeUiNotification::Input(Lpd8InputEvent::Pad(pad))) => {
-                    let playhead = self.burst_bridge.playhead_at(self.now_us());
-                    self.surface_state.hit_pad(pad, playhead);
+                    let local_now = self.now_us();
+                    let surface_playhead = self.burst_bridge.playhead_at(local_now);
+                    self.surface_state.hit_pad(pad, surface_playhead);
+                    self.story_session.on_pad(pad, local_now);
                     self.sync_bridges_and_hud();
                 }
                 LiveAppEvent::Burst(BurstUiNotification::Connected) => {
@@ -351,20 +385,71 @@ mod macos_window {
                 {
                     match event.physical_key {
                         PhysicalKey::Code(KeyCode::Tab) => {
+                            let local_now = self.now_us();
                             let pat_cmd = if self.shift_pressed {
                                 PatternKeyCommand::Prev
                             } else {
                                 PatternKeyCommand::Next
                             };
                             apply_pattern_key_command(&mut self.pattern_bank, pat_cmd);
+                            self.story_session
+                                .on_pattern(self.pattern_bank.active_name(), local_now);
                             self.sync_bridges_and_hud();
                             return;
                         }
                         PhysicalKey::Code(KeyCode::Digit0) => {
+                            let local_now = self.now_us();
                             apply_pattern_key_command(
                                 &mut self.pattern_bank,
                                 PatternKeyCommand::Bypass,
                             );
+                            self.story_session
+                                .on_pattern(self.pattern_bank.active_name(), local_now);
+                            self.sync_bridges_and_hud();
+                            return;
+                        }
+                        PhysicalKey::Code(KeyCode::KeyP) => {
+                            let local_now = self.now_us();
+                            let playing = self
+                                .story_session
+                                .toggle_play_with_surface(local_now, &mut self.surface_state);
+                            println!("[story] {}", if playing { "playing" } else { "paused" });
+                            self.sync_bridges_and_hud();
+                            return;
+                        }
+                        PhysicalKey::Code(KeyCode::Backspace) => {
+                            let local_now = self.now_us();
+                            self.story_session
+                                .rewind(local_now, &mut self.surface_state);
+                            println!("[story] rewound to 0.0s");
+                            self.sync_bridges_and_hud();
+                            return;
+                        }
+                        PhysicalKey::Code(KeyCode::KeyG) => {
+                            let local_now = self.now_us();
+                            let pat_name = self.pattern_bank.active_name().to_string();
+                            let cam_id = self.active_camera_id().to_string();
+                            match self.story_session.toggle_capture(
+                                local_now,
+                                &pat_name,
+                                &cam_id,
+                                &mut self.surface_state,
+                            ) {
+                                Ok(None) => {
+                                    println!(
+                                        "[capture] REC started — perform on LPD8 / keys, press [G] again to save KDL"
+                                    );
+                                }
+                                Ok(Some(saved)) => {
+                                    println!(
+                                        "[capture] saved story KDL to '{}' — press [P] to replay!",
+                                        saved.display()
+                                    );
+                                }
+                                Err(err) => {
+                                    eprintln!("[capture error] {err}");
+                                }
+                            }
                             self.sync_bridges_and_hud();
                             return;
                         }
@@ -414,13 +499,17 @@ mod macos_window {
                         _ => None,
                     };
                     if let Some(c) = cmd {
-                        let playhead = self.burst_bridge.playhead_at(self.now_us());
-                        apply_live_key_command(&mut self.surface_state, c, playhead);
+                        let local_now = self.now_us();
+                        let surface_playhead = self.burst_bridge.playhead_at(local_now);
+                        apply_live_key_command(&mut self.surface_state, c, surface_playhead);
+                        self.story_session
+                            .on_live_key_command(c, &self.surface_state, local_now);
                         self.sync_bridges_and_hud();
                     }
                 }
                 WindowEvent::RedrawRequested => {
                     if let (Some(win), Some(ms)) = (&self.window, &self.metal_surface) {
+                        let mut refresh_hud = false;
                         if self.last_reload_poll.elapsed() >= Duration::from_millis(250) {
                             self.last_reload_poll = Instant::now();
                             let reloaded = self.pattern_bank.poll_hot_reload();
@@ -430,19 +519,49 @@ mod macos_window {
                                     "[hot-reload] active pattern: '{}'",
                                     self.pattern_bank.active_name()
                                 );
-                                win.set_title(&self.format_hud_title());
+                                refresh_hud = true;
                             } else if cur_err != self.last_reported_error {
                                 if let Some(e) = &cur_err {
                                     eprintln!("[luau error] {e}");
                                 }
-                                win.set_title(&self.format_hud_title());
+                                refresh_hud = true;
                             }
                             self.last_reported_error = cur_err;
+
+                            let story_reloaded = self.story_session.poll_hot_reload();
+                            let cur_story_err = self.story_session.last_error().map(str::to_string);
+                            if story_reloaded {
+                                println!("[hot-reload] story reloaded");
+                                refresh_hud = true;
+                            } else if cur_story_err != self.last_story_error {
+                                if let Some(e) = &cur_story_err {
+                                    eprintln!("[story error] {e}");
+                                }
+                                refresh_hud = true;
+                            }
+                            self.last_story_error = cur_story_err;
+
+                            if self.story_session.is_playing() || self.story_session.is_recording()
+                            {
+                                refresh_hud = true;
+                            }
                         }
 
                         let size = win.inner_size();
                         let now = self.now_us();
                         let resonance = self.burst_bridge.sample_resonance(now);
+                        if self.story_session.tick_with_surface_clock(
+                            now,
+                            resonance.playhead_time_us,
+                            &self.blueprint,
+                            &mut self.surface_state,
+                            &mut self.pattern_bank,
+                        ) {
+                            self.burst_bridge.publish_surface(&self.surface_state);
+                        }
+                        if refresh_hud {
+                            win.set_title(&self.format_hud_title());
+                        }
                         let aspect = (size.width.max(1) as f32) / (size.height.max(1) as f32);
                         let rig = self.pattern_bank.evaluate_frame(
                             &self.blueprint,
@@ -492,7 +611,7 @@ mod macos_window {
         }
 
         println!(
-            "DarkNight Live EDR Window on '{}' | Pattern: '{}' ({} loaded) | Controls: [Tab/Shift+Tab] Pattern, [0] Bypass, [1-4] Camera, [↑↓] Main, [←→] Density, [[/]] Accent, [-/=] Floor, [B] Blackout, [Space] Flash, [C] Cue, [R] Auto Release",
+            "DarkNight Live EDR Window on '{}' | Pattern: '{}' ({} loaded) | Controls: [P] Story Play/Pause, [Backspace] Rewind, [G] Live Capture, [Tab/Shift+Tab] Pattern, [0] Bypass, [1-4] Camera, [B] Blackout, [Space] Flash, [C] Cue, [R] Auto Release",
             renderer.device_name(),
             pattern_bank.active_name(),
             pattern_bank.len()
@@ -525,11 +644,19 @@ mod macos_window {
             )
         };
 
+        let story_session = StorySession::load_optional(
+            Some(cli.story.clone()),
+            cli.capture_out.clone(),
+            cli.autoplay,
+            TimeUs(0),
+        );
+
         let mut app = BunkerLiveApp {
             blueprint,
             renderer,
             surface_state: surface,
             pattern_bank,
+            story_session,
             lnx_bridge,
             burst_bridge,
             lpd8_connected: false,
@@ -539,6 +666,7 @@ mod macos_window {
             boot_instant,
             last_reload_poll: boot_instant,
             last_reported_error: None,
+            last_story_error: None,
             init_width: cli.width,
             init_height: cli.height,
             window: None,
@@ -610,6 +738,9 @@ fn main() -> Result<()> {
             cli.no_burst,
             &cli.patterns_dir,
             &cli.pattern,
+            &cli.story,
+            cli.autoplay,
+            &cli.capture_out,
             &surface,
         );
         println!(
