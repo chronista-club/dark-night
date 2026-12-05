@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Mac App Store / TestFlight 必須: App Sandbox -->
+    <key>com.apple.security.app-sandbox</key>
+    <true/>
+    <!-- floor-burst (QUIC :7880), lnx-server (QUIC localhost), Vision Pro (UDP :7889) 送受信 -->
+    <key>com.apple.security.network.client</key>
+    <true/>
+    <key>com.apple.security.network.server</key>
+    <true/>
+    <!-- ユーザー選択の .kdl / .png ファイル読み書き -->
+    <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+    <!-- Team 3EQKG4B352 内の Sandbox 化された lnx-server と endpoint.json を共有 -->
+    <key>com.apple.security.application-groups</key>
+    <array>
+        <string>3EQKG4B352.tech.anycreative.lnx</string>
+    </array>
+</dict>
+</plist>

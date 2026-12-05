@@ -13,6 +13,7 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: "3EQKG4B352"
     CODE_SIGN_STYLE: Automatic
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     SWIFT_OBJC_BRIDGING_HEADER: DarkNightVision/Bridge/DarkNightVision-Bridging-Header.h
     HEADER_SEARCH_PATHS:
       - $(PROJECT_DIR)/DarkNightVision/Bridge
@@ -31,6 +32,10 @@ targets:
       path: DarkNightVision/Info.plist
       properties:
         CFBundleDisplayName: DarkNight
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.music
+        ITSAppUsesNonExemptEncryption: false
         UIApplicationSceneManifest:
           UIApplicationPreferredDefaultSceneSessionRole: UIWindowSceneSessionRoleApplication
           UIApplicationSupportsMultipleScenes: true

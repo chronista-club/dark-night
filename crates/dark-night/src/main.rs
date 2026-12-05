@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Parser;
+use dark_night::bundle_paths::{RuntimePathOverrides, RuntimePaths, resolve_runtime_paths};
 use dark_night::inspect_bunker_path;
 use night_core::{ControlSurfaceState, Lpd8Knob, Lpd8Pad, TimeUs};
 
@@ -13,13 +14,13 @@ use night_core::{ControlSurfaceState, Lpd8Knob, Lpd8Pad, TimeUs};
     about = "DarkNight — Spatial Performance Instrument"
 )]
 struct Cli {
-    /// Path to .club KDL blueprint file
-    #[arg(long, default_value = "clubs/bunker.kdl")]
-    club: PathBuf,
+    /// Path to .club KDL blueprint file (defaults to clubs/bunker.kdl or bundled resource)
+    #[arg(long)]
+    club: Option<PathBuf>,
 
-    /// Directory containing Khronos Slang shaders
-    #[arg(long, default_value = "shaders")]
-    shaders_dir: PathBuf,
+    /// Directory containing Khronos Slang / Metal shaders (defaults to shaders or bundled resource)
+    #[arg(long)]
+    shaders_dir: Option<PathBuf>,
 
     /// Validate blueprint and render graph only (headless check)
     #[arg(long)]
@@ -65,25 +66,25 @@ struct Cli {
     #[arg(long)]
     no_burst: bool,
 
-    /// Directory containing hot-reloadable .luau pattern scripts
-    #[arg(long, default_value = "patterns")]
-    patterns_dir: PathBuf,
+    /// Directory containing hot-reloadable .luau pattern scripts (defaults to patterns or bundled resource)
+    #[arg(long)]
+    patterns_dir: Option<PathBuf>,
 
     /// Optional initial pattern name substring (or 'off' to bypass scripts)
     #[arg(long)]
     pattern: Option<String>,
 
-    /// Path to hot-reloadable story.kdl sequence file
-    #[arg(long, default_value = "stories/bunker_session.kdl")]
-    story: PathBuf,
+    /// Path to hot-reloadable story.kdl sequence file (defaults to stories/bunker_session.kdl or bundled resource)
+    #[arg(long)]
+    story: Option<PathBuf>,
 
     /// Start story.kdl playback automatically on launch
     #[arg(long)]
     autoplay: bool,
 
     /// Output path for live LPD8 performance capture ([G] key)
-    #[arg(long, default_value = "stories/captured_latest.kdl")]
-    capture_out: PathBuf,
+    #[arg(long)]
+    capture_out: Option<PathBuf>,
 
     /// Render the active story.kdl deterministically on Metal GPU to an H.264 MP4 file and exit
     #[arg(long)]
@@ -154,7 +155,7 @@ mod macos_window {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use winit::window::{Window, WindowAttributes, WindowId};
 
-    use super::Cli;
+    use super::{Cli, RuntimePaths};
 
     #[derive(Clone, Debug)]
     enum LiveAppEvent {
@@ -683,19 +684,23 @@ mod macos_window {
         }
     }
 
-    pub fn run_live_window(cli: &Cli, surface: ControlSurfaceState) -> Result<()> {
-        let raw = std::fs::read_to_string(&cli.club)
-            .with_context(|| format!("failed to read club blueprint: {}", cli.club.display()))?;
+    pub fn run_live_window(
+        cli: &Cli,
+        paths: &RuntimePaths,
+        surface: ControlSurfaceState,
+    ) -> Result<()> {
+        let raw = std::fs::read_to_string(&paths.club)
+            .with_context(|| format!("failed to read club blueprint: {}", paths.club.display()))?;
         let blueprint =
             SpaceBlueprint::parse_kdl(&raw).context("failed to parse club blueprint")?;
         let renderer = MetalBunkerRenderer::new(
-            &cli.shaders_dir.join("bunker_scene.slang"),
-            &cli.shaders_dir.join("hdr_post.slang"),
+            &paths.shaders_dir.join("bunker_scene.slang"),
+            &paths.shaders_dir.join("hdr_post.slang"),
         )
         .context("failed to initialize MetalBunkerRenderer")?;
 
         let mut pattern_bank =
-            PatternBank::load_dir(&cli.patterns_dir).unwrap_or_else(|_| PatternBank::empty());
+            PatternBank::load_dir(&paths.patterns_dir).unwrap_or_else(|_| PatternBank::empty());
         if let Some(q) = &cli.pattern {
             let _ = pattern_bank.select_by_query(q);
         }
@@ -735,8 +740,8 @@ mod macos_window {
         };
 
         let story_session = StorySession::load_optional(
-            Some(cli.story.clone()),
-            cli.capture_out.clone(),
+            Some(paths.story.clone()),
+            paths.capture_out.clone(),
             cli.autoplay,
             TimeUs(0),
         );
@@ -769,8 +774,26 @@ mod macos_window {
 }
 
 fn main() -> Result<()> {
-    let cli = Cli::parse();
-    let inspection = inspect_bunker_path(&cli.club)?;
+    let raw_args: Vec<std::ffi::OsString> = std::env::args_os()
+        .enumerate()
+        .filter(|(idx, arg)| *idx == 0 || !arg.to_string_lossy().starts_with("-psn_"))
+        .map(|(_, arg)| arg)
+        .collect();
+    let cli = Cli::parse_from(raw_args);
+    let exe_path = std::env::current_exe().ok();
+    let home_dir = std::env::var_os("HOME").map(PathBuf::from);
+    let paths = resolve_runtime_paths(
+        exe_path.as_deref(),
+        home_dir.as_deref(),
+        &RuntimePathOverrides {
+            club: cli.club.clone(),
+            shaders_dir: cli.shaders_dir.clone(),
+            patterns_dir: cli.patterns_dir.clone(),
+            story: cli.story.clone(),
+            capture_out: cli.capture_out.clone(),
+        },
+    );
+    let inspection = inspect_bunker_path(&paths.club)?;
 
     if cli.check {
         println!(
@@ -790,11 +813,11 @@ fn main() -> Result<()> {
         if let Some(out_mp4) = &cli.record {
             let stats = dark_night::video_export::export_story_mp4(
                 &dark_night::video_export::VideoExportConfig {
-                    club_path: cli.club.clone(),
-                    shaders_dir: cli.shaders_dir.clone(),
-                    patterns_dir: cli.patterns_dir.clone(),
+                    club_path: paths.club.clone(),
+                    shaders_dir: paths.shaders_dir.clone(),
+                    patterns_dir: paths.patterns_dir.clone(),
                     initial_pattern: cli.pattern.clone(),
-                    story_path: cli.story.clone(),
+                    story_path: paths.story.clone(),
                     out_mp4: out_mp4.clone(),
                     width: cli.width,
                     height: cli.height,
@@ -816,11 +839,11 @@ fn main() -> Result<()> {
         }
         if let Some(out_png) = &cli.dump_frame {
             if let Some(pat_query) = &cli.pattern {
-                let mut bank = night_script::PatternBank::load_dir(&cli.patterns_dir)?;
+                let mut bank = night_script::PatternBank::load_dir(&paths.patterns_dir)?;
                 let _ = bank.select_by_query(pat_query);
                 dark_night::render_bunker_png_with_bank(
-                    &cli.club,
-                    &cli.shaders_dir,
+                    &paths.club,
+                    &paths.shaders_dir,
                     out_png,
                     cli.width,
                     cli.height,
@@ -830,8 +853,8 @@ fn main() -> Result<()> {
                 )?;
             } else {
                 dark_night::render_bunker_png(
-                    &cli.club,
-                    &cli.shaders_dir,
+                    &paths.club,
+                    &paths.shaders_dir,
                     out_png,
                     cli.width,
                     cli.height,
@@ -842,23 +865,23 @@ fn main() -> Result<()> {
             println!("Saved Metal GPU frame: {}", out_png.display());
             return Ok(());
         }
-        macos_window::run_live_window(&cli, surface)
+        macos_window::run_live_window(&cli, &paths, surface)
     }
 
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (
-            &cli.shaders_dir,
+            &paths.shaders_dir,
             &cli.dump_frame,
             cli.width,
             cli.height,
             cli.burst,
             cli.no_burst,
-            &cli.patterns_dir,
+            &paths.patterns_dir,
             &cli.pattern,
-            &cli.story,
+            &paths.story,
             cli.autoplay,
-            &cli.capture_out,
+            &paths.capture_out,
             &cli.record,
             cli.fps,
             cli.record_duration,

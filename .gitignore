@@ -1,11 +1,13 @@
 /target
 /.build
+/dist
 /recordings
 *.mp4
 /visionos/Build
 /visionos/Libs
 /visionos/DarkNightVision.xcodeproj
 /visionos/DarkNightVision/Generated
+/visionos/DarkNightVision/Assets.xcassets
 .DS_Store
 .vp/
 *.xcuserdata
