@@ -4,15 +4,26 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VISION_DIR="${ROOT_DIR}/visionos"
 GEN_DIR="${VISION_DIR}/DarkNightVision/Generated"
+ASSETS_DIR="${VISION_DIR}/DarkNightVision/Assets.xcassets"
 LIB_SIM_DIR="${VISION_DIR}/Libs/sim"
 LIB_DEV_DIR="${VISION_DIR}/Libs/device"
 TARGET_DIR="${CARGO_TARGET_DIR:-${ROOT_DIR}/target}"
 
-rm -rf "${GEN_DIR}"
+resolve_slangc() {
+    if [ -n "${SLANGC:-}" ]; then echo "${SLANGC}"; return; fi
+    if command -v slangc >/dev/null 2>&1; then command -v slangc; return; fi
+    if [ -x "/Applications/kitty.app/Contents/MacOS/slangc" ]; then
+        echo "/Applications/kitty.app/Contents/MacOS/slangc"
+        return
+    fi
+    echo "slangc"
+}
+
+rm -rf "${GEN_DIR}" "${ASSETS_DIR}"
 mkdir -p "${GEN_DIR}" "${LIB_SIM_DIR}" "${LIB_DEV_DIR}"
 
-echo "[1/4] Compiling Khronos Slang shaders -> Embedded Swift MSL (GeneratedShaders.swift)..."
-SLANGC_BIN="${SLANGC:-slangc}"
+echo "[1/5] Compiling Khronos Slang shaders -> Embedded Swift MSL (GeneratedShaders.swift)..."
+SLANGC_BIN="$(resolve_slangc)"
 SCENE_MSL="$("${SLANGC_BIN}" "${ROOT_DIR}/shaders/bunker_scene.slang" -target metal)"
 POST_MSL="$("${SLANGC_BIN}" "${ROOT_DIR}/shaders/hdr_post.slang" -target metal)"
 
@@ -29,19 +40,22 @@ POST_MSL="$("${SLANGC_BIN}" "${ROOT_DIR}/shaders/hdr_post.slang" -target metal)"
   echo "}"
 } > "${GEN_DIR}/GeneratedShaders.swift"
 
-echo "[2/4] Cross-compiling night-ffi (Luau + night-core) for aarch64-apple-visionos-sim..."
+echo "[2/5] Generating visionOS 3-layer AppIcon.solidimagestack..."
+swift "${ROOT_DIR}/scripts/make-appicon.swift" visionos "${ASSETS_DIR}"
+
+echo "[3/5] Cross-compiling night-ffi (Luau + night-core) for aarch64-apple-visionos-sim..."
 XROS_DEPLOYMENT_TARGET=26.0 CARGO_TARGET_DIR="${TARGET_DIR}" cargo +nightly build --release -p night-ffi \
   --target aarch64-apple-visionos-sim \
   -Z build-std=std,panic_abort
 cp "${TARGET_DIR}/aarch64-apple-visionos-sim/release/libnight_ffi.a" "${LIB_SIM_DIR}/libnight_ffi.a"
 
-echo "[3/4] Cross-compiling night-ffi (Luau + night-core) for aarch64-apple-visionos (device)..."
+echo "[4/5] Cross-compiling night-ffi (Luau + night-core) for aarch64-apple-visionos (device)..."
 XROS_DEPLOYMENT_TARGET=26.0 CARGO_TARGET_DIR="${TARGET_DIR}" cargo +nightly build --release -p night-ffi \
   --target aarch64-apple-visionos \
   -Z build-std=std,panic_abort
 cp "${TARGET_DIR}/aarch64-apple-visionos/release/libnight_ffi.a" "${LIB_DEV_DIR}/libnight_ffi.a"
 
-echo "[4/4] Generating DarkNightVision.xcodeproj via xcodegen..."
+echo "[5/5] Generating DarkNightVision.xcodeproj via xcodegen..."
 (cd "${VISION_DIR}" && xcodegen generate)
 
 echo "Done! Generated ${VISION_DIR}/DarkNightVision.xcodeproj"

@@ -20,7 +20,7 @@ use objc2_metal::{
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 
-use crate::{RhiError, ShaderTarget, compile_slang_file};
+use crate::{RhiError, load_or_compile_msl};
 
 pub struct MetalWindowSurface {
     layer: Retained<CAMetalLayer>,
@@ -63,7 +63,7 @@ fn compile_library(
     device: &ProtocolObject<dyn MTLDevice>,
     slang_path: &Path,
 ) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, RhiError> {
-    let msl = compile_slang_file(slang_path, ShaderTarget::Msl)?;
+    let msl = load_or_compile_msl(slang_path)?;
     let ns_src = NSString::from_str(&msl);
     device
         .newLibraryWithSource_options_error(&ns_src, None)

@@ -1,6 +1,7 @@
 //! `dark-night` — 空間演奏楽器アプリケーション配線層。
 //! Action: `mem_1ChcmjBajKJAQLnnTaUdYB`, `mem_1Che9wteBbA793MrGhNT5v`
 
+pub mod bundle_paths;
 pub mod burst_bridge;
 pub mod lnx_bridge;
 pub mod story_session;

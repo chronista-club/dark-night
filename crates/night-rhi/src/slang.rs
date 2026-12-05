@@ -1,10 +1,55 @@
-//! Khronos Slang (`slangc`) コンパイラブリッジ。
-//! Action: `mem_1Che9wteBbA793MrGhNT5v`
+//! Khronos Slang (`slangc`) コンパイラブリッジ＆事前コンパイル `.msl` ローダ。
+//! Action: `mem_1Che9wteBbA793MrGhNT5v`, `mem_1ChjKXzbsZ1NnAaL8aZgZd`
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::SystemTime;
 
 use crate::{RhiError, ShaderTarget};
+
+pub fn should_use_precompiled_msl(
+    slang_exists: bool,
+    msl_exists: bool,
+    slang_mtime: Option<SystemTime>,
+    msl_mtime: Option<SystemTime>,
+) -> bool {
+    if !msl_exists {
+        return false;
+    }
+    if !slang_exists {
+        return true;
+    }
+    matches!((msl_mtime, slang_mtime), (Some(msl), Some(slang)) if msl >= slang)
+}
+
+pub fn load_or_compile_msl(slang_path: &Path) -> Result<String, RhiError> {
+    let msl_path = if slang_path.extension().and_then(|e| e.to_str()) == Some("msl") {
+        slang_path.to_path_buf()
+    } else {
+        slang_path.with_extension("msl")
+    };
+
+    let slang_meta = if slang_path == msl_path {
+        None
+    } else {
+        std::fs::metadata(slang_path).ok()
+    };
+    let msl_meta = std::fs::metadata(&msl_path).ok();
+
+    if should_use_precompiled_msl(
+        slang_meta.is_some(),
+        msl_meta.is_some(),
+        slang_meta.as_ref().and_then(|m| m.modified().ok()),
+        msl_meta.as_ref().and_then(|m| m.modified().ok()),
+    ) {
+        return std::fs::read_to_string(&msl_path).map_err(|e| RhiError::SlangCompileFailed {
+            path: msl_path.display().to_string(),
+            details: format!("failed to read precompiled MSL: {e}"),
+        });
+    }
+
+    compile_slang_file(slang_path, ShaderTarget::Msl)
+}
 
 fn resolve_slangc_binary() -> PathBuf {
     if let Some(custom) = std::env::var_os("SLANGC") {

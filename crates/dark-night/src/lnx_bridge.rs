@@ -1,6 +1,8 @@
 //! `lnx` 専用ブリッジ層 — `Lnx/dark-night/<lease_token>/...` のみを入出力し、物理 CoreMIDI 直読みを行わない。
-//! Action: `mem_1CheEjktMSxYknKkXdCde6`
+//! Action: `mem_1CheEjktMSxYknKkXdCde6`, `mem_1ChjKXzbsZ1NnAaL8aZgZd`
 
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,6 +17,77 @@ use tokio::sync::watch;
 pub const DARK_NIGHT_CLIENT_ID: &str = "dark-night";
 pub const DARK_NIGHT_DISPLAY_NAME: &str = "DarkNight";
 pub const LPD8_GEAR_ID: &str = "lpd8";
+pub const LNX_APP_GROUP_ID: &str = "3EQKG4B352.tech.anycreative.lnx";
+pub const LNX_APP_SUPPORT_REL: &str =
+    "Library/Application Support/tech.anycreative.lnx-server/endpoint.json";
+
+/// Returns candidate `endpoint.json` paths in priority order:
+/// 1) Explicit `LNX_ENDPOINT_PATH` override
+/// 2) Shared macOS App Group container (`3EQKG4B352.tech.anycreative.lnx/endpoint.json`),
+///    unwrapping App Sandbox `$HOME` (`.../Library/Containers/<bundle-id>/Data`) when present
+/// 3) Standard `$HOME/Library/Application Support/tech.anycreative.lnx-server/endpoint.json`
+pub fn resolve_lnx_endpoint_candidates(
+    env_override: Option<&Path>,
+    home_dir: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut out = Vec::with_capacity(3);
+    if let Some(custom) = env_override
+        && !custom.as_os_str().is_empty()
+    {
+        out.push(custom.to_path_buf());
+    }
+    if let Some(home) = home_dir {
+        let library_dir = sandbox_host_library_dir(home).unwrap_or_else(|| home.join("Library"));
+        out.push(
+            library_dir
+                .join("Group Containers")
+                .join(LNX_APP_GROUP_ID)
+                .join("endpoint.json"),
+        );
+        out.push(home.join(LNX_APP_SUPPORT_REL));
+    }
+    out
+}
+
+fn sandbox_host_library_dir(home: &Path) -> Option<PathBuf> {
+    if home.file_name() != Some(OsStr::new("Data")) {
+        return None;
+    }
+    let container_dir = home.parent()?;
+    let containers_root = container_dir.parent()?;
+    if containers_root.file_name() != Some(OsStr::new("Containers")) {
+        return None;
+    }
+    let library_dir = containers_root.parent()?;
+    if library_dir.file_name() != Some(OsStr::new("Library")) {
+        return None;
+    }
+    Some(library_dir.to_path_buf())
+}
+
+pub async fn connect_lnx_from_paths(
+    candidates: &[PathBuf],
+    hello: Hello,
+) -> anyhow::Result<(Client, Snapshot)> {
+    let mut last_err = None;
+    for path in candidates {
+        match Client::load_endpoint(path) {
+            Ok(endpoint) => match Client::connect(&endpoint, hello.clone()).await {
+                Ok(conn) => return Ok(conn),
+                Err(err) => last_err = Some(err),
+            },
+            Err(err) => last_err = Some(err),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("no lnx endpoint.json candidate found")))
+}
+
+async fn connect_lnx_with_candidates(hello: Hello) -> anyhow::Result<(Client, Snapshot)> {
+    let env_override = std::env::var_os("LNX_ENDPOINT_PATH").map(PathBuf::from);
+    let home_dir = std::env::var_os("HOME").map(PathBuf::from);
+    let candidates = resolve_lnx_endpoint_candidates(env_override.as_deref(), home_dir.as_deref());
+    connect_lnx_from_paths(&candidates, hello).await
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lpd8SessionDirective {
@@ -337,7 +410,7 @@ async fn run_bridge_loop(
         };
 
         let connect_outcome = tokio::select! {
-            res = Client::connect_default(hello) => res,
+            res = connect_lnx_with_candidates(hello) => res,
             _ = shutdown_rx.changed() => break,
         };
         let Ok((client, mut snapshot)) = connect_outcome else {

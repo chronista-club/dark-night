@@ -8,7 +8,7 @@ pub mod slang;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use slang::compile_slang_file;
+pub use slang::{compile_slang_file, load_or_compile_msl};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BackendApi {

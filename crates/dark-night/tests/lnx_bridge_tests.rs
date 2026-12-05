@@ -1,20 +1,26 @@
-// Action: mem_1CheEjktMSxYknKkXdCde6
-// Spec: docs/spec/03-lnx-lpd8-bridge.md (REQ-M2A-003)
+// Action: mem_1CheEjktMSxYknKkXdCde6, mem_1ChjKXzbsZ1NnAaL8aZgZd
+// Spec: docs/spec/03-lnx-lpd8-bridge.md (REQ-M2A-003), docs/spec/09-app-store-testflight.md (REQ-MAS-003)
 
 use std::{
     collections::BTreeMap,
-    time::{Duration, Instant},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use dark_night::lnx_bridge::{
-    DARK_NIGHT_CLIENT_ID, Lpd8SessionDirective, build_initial_lease_sysex_burst,
-    is_authorized_lnx_port, plan_lpd8_directive, spawn_lnx_lpd8_bridge,
+    DARK_NIGHT_CLIENT_ID, DARK_NIGHT_DISPLAY_NAME, Lpd8SessionDirective,
+    build_initial_lease_sysex_burst, connect_lnx_from_paths, is_authorized_lnx_port,
+    plan_lpd8_directive, resolve_lnx_endpoint_candidates, spawn_lnx_lpd8_bridge,
 };
 use lnx_client::protocol::{
-    Assignment, GearState, Lease, Phase,
-    wire::{GearView, NativePorts, ServiceInfo, Snapshot},
+    Assignment, GearState, Lease, PROTOCOL_VERSION, Phase,
+    wire::{CHANNEL, Endpoint, GearView, Hello, NativePorts, Reply, ServiceInfo, Snapshot},
 };
 use night_core::Rgb8;
+use unison::network::{
+    InternalMeshKeypair, MessageType, ProtocolServer, TrustAnchors, UnisonChannel,
+};
 
 fn make_snapshot(session_id: &str, lpd8_view: GearView) -> Snapshot {
     Snapshot {
@@ -185,4 +191,154 @@ fn req_m2a_002_paces_initial_led_and_program_get_burst_and_shuts_down_promptly()
         "bridge drop must be bounded (<450ms), took {:?}",
         started.elapsed()
     );
+}
+
+#[test]
+fn req_mas_003_resolves_lnx_endpoint_candidates_across_env_app_group_and_sandbox_home() {
+    let sandbox_home = Path::new("/Users/mako/Library/Containers/club.chronista.darknight/Data");
+    let candidates = resolve_lnx_endpoint_candidates(
+        Some(Path::new("/tmp/custom-lnx-endpoint.json")),
+        Some(sandbox_home),
+    );
+
+    assert_eq!(
+        candidates,
+        vec![
+            Path::new("/tmp/custom-lnx-endpoint.json").to_path_buf(),
+            Path::new(
+                "/Users/mako/Library/Group Containers/3EQKG4B352.tech.anycreative.lnx/endpoint.json"
+            )
+            .to_path_buf(),
+            sandbox_home
+                .join("Library/Application Support/tech.anycreative.lnx-server/endpoint.json"),
+        ]
+    );
+
+    // Non-sandboxed normal $HOME also resolves Group Containers before Application Support
+    let normal_home = Path::new("/Users/mako");
+    let normal_candidates = resolve_lnx_endpoint_candidates(None, Some(normal_home));
+    assert_eq!(
+        normal_candidates,
+        vec![
+            Path::new(
+                "/Users/mako/Library/Group Containers/3EQKG4B352.tech.anycreative.lnx/endpoint.json"
+            )
+            .to_path_buf(),
+            Path::new(
+                "/Users/mako/Library/Application Support/tech.anycreative.lnx-server/endpoint.json"
+            )
+            .to_path_buf(),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn req_mas_003_falls_through_stale_endpoint_json_to_live_lnx_candidate() {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let tmp = std::env::temp_dir().join(format!("dark_night_lnx_fallthrough_{nanos}"));
+    std::fs::create_dir_all(&tmp).expect("mkdir tmp");
+
+    let pair =
+        InternalMeshKeypair::generate(["localhost".into(), "::1".into(), "127.0.0.1".into()])
+            .expect("generate mesh keypair");
+    let TrustAnchors::Custom(certs) = pair.client_trust_anchors else {
+        panic!("expected custom trust anchors");
+    };
+
+    let server = Arc::new(ProtocolServer::with_identity(
+        "lnx-gear",
+        "1.0.0",
+        "club.chronista.lnx",
+    ));
+    server
+        .register_channel(CHANNEL, move |_ctx, stream| async move {
+            let channel = UnisonChannel::new(stream);
+            let msg = channel.recv().await?;
+            if msg.msg_type == MessageType::Request && msg.method == "Hello" {
+                let snap = Snapshot {
+                    sequence: 1,
+                    protocol_version: PROTOCOL_VERSION,
+                    server_epoch: "epoch-live-fallback".to_string(),
+                    session_id: "sess-1".to_string(),
+                    gears: vec![],
+                    service: ServiceInfo::default(),
+                };
+                let reply = Reply {
+                    snapshot: Some(snap),
+                    error: None,
+                };
+                channel.send_response(msg.id, &msg.method, &reply).await?;
+            }
+            Ok(())
+        })
+        .await;
+
+    // Bind both [::1] and 127.0.0.1 on the same ephemeral port so `localhost` resolves cleanly
+    let mut handles = None;
+    for _ in 0..8 {
+        let h6 = server
+            .clone()
+            .listener("[::1]:0")
+            .cert(pair.server_cert_source.clone())
+            .spawn()
+            .await
+            .expect("bind v6");
+        let port = h6.local_addr().port();
+        if let Ok(h4) = server
+            .clone()
+            .listener(&format!("127.0.0.1:{port}"))
+            .cert(pair.server_cert_source.clone())
+            .spawn()
+            .await
+        {
+            handles = Some((port, h6, h4));
+            break;
+        }
+        let _ = h6.shutdown().await;
+    }
+    let (live_port, h6, h4) = handles.expect("bound loopback pair");
+
+    // Candidate 1: readable JSON on disk, but stale/unreachable endpoint
+    let stale_path: PathBuf = tmp.join("stale_group_endpoint.json");
+    let stale_ep = Endpoint {
+        protocol_version: 999,
+        port: 1,
+        server_epoch: "epoch-dead".to_string(),
+        certificate_der: certs[0].as_ref().to_vec(),
+        auth_token: "stale-token".to_string(),
+    };
+    std::fs::write(&stale_path, serde_json::to_vec(&stale_ep).unwrap()).expect("write stale");
+
+    // Candidate 2: live lnx-server endpoint
+    let live_path: PathBuf = tmp.join("live_app_support_endpoint.json");
+    let live_ep = Endpoint {
+        protocol_version: PROTOCOL_VERSION,
+        port: live_port,
+        server_epoch: "epoch-live-fallback".to_string(),
+        certificate_der: certs[0].as_ref().to_vec(),
+        auth_token: "live-token".to_string(),
+    };
+    std::fs::write(&live_path, serde_json::to_vec(&live_ep).unwrap()).expect("write live");
+
+    let hello = Hello {
+        protocol_version: PROTOCOL_VERSION,
+        client_id: DARK_NIGHT_CLIENT_ID.to_string(),
+        display_name: DARK_NIGHT_DISPLAY_NAME.to_string(),
+        auth_token: String::new(),
+        native_midi: true,
+        initial_enabled_profiles: vec![],
+    };
+
+    let (client, snap) = connect_lnx_from_paths(&[stale_path, live_path], hello)
+        .await
+        .expect("must fall through stale candidate #1 and connect to live candidate #2");
+    assert_eq!(snap.server_epoch, "epoch-live-fallback");
+
+    let _ = client.close().await;
+    let _ = h6.shutdown().await;
+    let _ = h4.shutdown().await;
+    let _ = std::fs::remove_dir_all(&tmp);
 }
