@@ -56,3 +56,4 @@ flowchart LR
 ## Status log
 
 - 2026-12-03: M2-b 初版作成（`club-unison` QUIC 双方向共鳴ブリッジ設計）。
+- 2026-12-05: `club-unison` `v2.5.0`（既定 ECDSA P-384 証明書 ＋ 耐量子ハイブリッド鍵交換 `X25519MLKEM768`）へ依存更新（`mem_1ChhnvSfXMJhAQKmrjoP9Z`）。
