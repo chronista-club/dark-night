@@ -4,7 +4,7 @@
 <dict>
     <!-- Mac App Store / TestFlight 提出時の Provisioning Profile 照合用 ID -->
     <key>com.apple.application-identifier</key>
-    <string>3EQKG4B352.club.chronista.darknight</string>
+    <string>3EQKG4B352.tech.anycreative.darknight</string>
     <key>com.apple.developer.team-identifier</key>
     <string>3EQKG4B352</string>
     <key>com.apple.security.app-sandbox</key>

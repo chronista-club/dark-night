@@ -1,12 +1,12 @@
 # 09. Mac App Store / visionOS App Store (TestFlight) 配布レーン開通
 
 > **Status**: Active
-> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 08 (`docs/spec/08-visionos-immersive-space.md`), `mem_1ChjK5XawJnDTwUYUY7sL2`, `mem_1ChjKXzbsZ1NnAaL8aZgZd`
+> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 08 (`docs/spec/08-visionos-immersive-space.md`), `mem_1ChjK5XawJnDTwUYUY7sL2`, `mem_1ChjKXzbsZ1NnAaL8aZgZd`, `mem_1Chjho5bz5Lw5BBXeUcwA3`
 > **対象**: `crates/night-rhi/src/{lib,slang,metal}.rs`, `crates/dark-night/src/{lib,bundle_paths,lnx_bridge,main}.rs`, `scripts/{build-app.sh,build-visionos-rust.sh,build-visionos-testflight.sh,make-appicon.swift,DarkNight.entitlements,DarkNight-MAS.entitlements}`, `visionos/{project.yml,ExportOptions-visionOS-AppStore.plist}`
 
 ## Abstract
 
-`DarkNight` を **Mac App Store**（`club.chronista.darknight`）および **visionOS App Store**（`club.chronista.darknight.vision`）の **TestFlight / Store 配信**へ乗せるための配布レーン（Step 1）を構築する。
+`DarkNight` を **Mac App Store**（`tech.anycreative.darknight`）および **visionOS App Store**（`tech.anycreative.darknight.vision`）の **TestFlight / Store 配信**へ乗せるための配布レーン（Step 1）を構築する。
 日常の高速開発ループ（`cargo run` および `scripts/build-app.sh --reinstall`）を一切損なわないまま、**App Sandbox** 下でも外部 CLI（`slangc` 等）に依存せず単体完結で起動・描画・キャプチャ保存・`lnx` / `floor-burst` 接続できるバンドル構造と、Mac / visionOS 両対応の公式アプリアイコン・アーカイブスクリプトを整備する。
 
 ## Motivation
@@ -65,3 +65,4 @@
 ## Status log
 
 - 2026-12-06: 初版作成（`mem_1ChjK5XawJnDTwUYUY7sL2` / `mem_1ChjKXzbsZ1NnAaL8aZgZd`）。
+- 2026-12-06: Bundle ID を運営法人 `ANYCREATIVE, K.K.` (`3EQKG4B352`) 統一規則に合わせ `tech.anycreative.darknight` / `tech.anycreative.darknight.vision` へ更新（`mem_1Chjho5bz5Lw5BBXeUcwA3`）。

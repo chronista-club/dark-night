@@ -1,7 +1,7 @@
 # 09. Mac App Store / visionOS App Store (TestFlight) バンドル・App Sandbox 設計
 
 > **Status**: Active
-> **Related**: spec 09 (`docs/spec/09-app-store-testflight.md`), `mem_1ChjK5XawJnDTwUYUY7sL2`, `mem_1ChjKXzbsZ1NnAaL8aZgZd`, `mem_1ChjKYJVQUqrVtdciHBg8h`
+> **Related**: spec 09 (`docs/spec/09-app-store-testflight.md`), `mem_1ChjK5XawJnDTwUYUY7sL2`, `mem_1ChjKXzbsZ1NnAaL8aZgZd`, `mem_1ChjKYJVQUqrVtdciHBg8h`, `mem_1Chjho5bz5Lw5BBXeUcwA3`
 > **対象**: `crates/night-rhi/src/{lib,slang,metal}.rs`, `crates/dark-night/src/{lib,bundle_paths,lnx_bridge,main}.rs`, `scripts/`, `visionos/`
 
 ## Abstract
@@ -24,14 +24,14 @@ flowchart LR
     subgraph MacPipeline["scripts/build-app.sh"]
         PreMSL["slangc -> Contents/Resources/shaders/*.msl"]
         Icns["iconutil -> AppIcon.icns"]
-        MacApp["dist/DarkNight.app<br/>(club.chronista.darknight)"]
+        MacApp["dist/DarkNight.app<br/>(tech.anycreative.darknight)"]
         Pkg["productbuild -> DarkNight.pkg<br/>(--mas / --testflight)"]
     end
 
     subgraph VisionPipeline["scripts/build-visionos-testflight.sh"]
         SwiftMSL["GeneratedShaders.swift"]
         SolidStack["Assets.xcassets/AppIcon.solidimagestack<br/>(Back / Middle / Front 1024px)"]
-        XcArchive["DarkNightVision.xcarchive<br/>(club.chronista.darknight.vision)"]
+        XcArchive["DarkNightVision.xcarchive<br/>(tech.anycreative.darknight.vision)"]
         Ipa["xcodebuild -exportArchive<br/>-> App Store Connect / TestFlight"]
     end
 
@@ -64,10 +64,10 @@ flowchart LR
 - 読取リソース（`clubs/bunker.kdl`, `shaders`, `patterns`, `stories/bunker_session.kdl`）:
   - `<Resources>/<rel_path>` へ直接解決する。
 - ライブキャプチャ出力先（既定 `stories/captured_latest.kdl`）:
-  - 署名済み `.app` 内への書き込みは `EROFS` / Code Signature 破壊 / Sandbox 拒否を引き起こすため、`$HOME/Library/Application Support/DarkNight/stories/captured_latest.kdl` へ解決する（App Sandbox 有効時、macOS が `$HOME` を自動的に `~/Library/Containers/club.chronista.darknight/Data` へマッピングするため、追加権限なしで安全に永続保存できる）。
+  - 署名済み `.app` 内への書き込みは `EROFS` / Code Signature 破壊 / Sandbox 拒否を引き起こすため、`$HOME/Library/Application Support/DarkNight/stories/captured_latest.kdl` へ解決する（App Sandbox 有効時、macOS が `$HOME` を自動的に `~/Library/Containers/tech.anycreative.darknight/Data` へマッピングするため、追加権限なしで安全に永続保存できる）。
 
 ### 3. `lnx` エンドポイント探索順序 (`crates/dark-night/src/lnx_bridge.rs`)
-macOS App Sandbox 有効時、`$HOME` は `~/Library/Containers/club.chronista.darknight/Data` となるため、`lnx-server` が非 Sandbox または別コンテナに書いた `endpoint.json` をそのままでは参照できない。
+macOS App Sandbox 有効時、`$HOME` は `~/Library/Containers/tech.anycreative.darknight/Data` となるため、`lnx-server` が非 Sandbox または別コンテナに書いた `endpoint.json` をそのままでは参照できない。
 純粋関数 `resolve_lnx_endpoint_candidates(env_override: Option<&Path>, home_dir: Option<&Path>) -> Vec<PathBuf>` で以下の候補列を返し、`connect_lnx_from_paths` で先頭から順に JSON 読込＋実 QUIC 接続（`Client::connect`）を試行して最初に疎通成功したエンドポイントを採用する（古い残骸 `endpoint.json` で接続失敗した場合は後続候補へフォールスルーする）：
 1. `LNX_ENDPOINT_PATH`（明示オーバーライド）
 2. Group Container（`home_dir` が `.../Library/Containers/<id>/Data` なら `.../Library/Group Containers/3EQKG4B352.tech.anycreative.lnx/endpoint.json`、通常の `/Users/<name>` なら `~/Library/Group Containers/3EQKG4B352.tech.anycreative.lnx/endpoint.json`）
@@ -77,8 +77,8 @@ macOS App Sandbox 有効時、`$HOME` は `~/Library/Containers/club.chronista.d
 
 | 項目 | macOS (`DarkNight.app`) | visionOS (`DarkNightVision.app`) |
 |---|---|---|
-| Bundle ID | `club.chronista.darknight` | `club.chronista.darknight.vision` |
-| Team ID | `3EQKG4B352` (Anycreative Inc.) | `3EQKG4B352` (Anycreative Inc.) |
+| Bundle ID | `tech.anycreative.darknight` | `tech.anycreative.darknight.vision` |
+| Team ID | `3EQKG4B352` (`ANYCREATIVE, K.K.`) | `3EQKG4B352` (`ANYCREATIVE, K.K.`) |
 | App Sandbox | `DarkNight.entitlements` (`--sandbox`) / `DarkNight-MAS.entitlements` (`--mas`): `app-sandbox`, `network.client`, `network.server`, `files.user-selected.read-write`, `application-groups` (`3EQKG4B352.tech.anycreative.lnx`) | OS カーネル常時強制（macOS 用 `com.apple.security.*` は付与しない） |
 | App Icon | `AppIcon.icns` (`iconutil`) | `Assets.xcassets/AppIcon.solidimagestack` (3層 1024×1024 PNG) |
 | Category | `public.app-category.music` | `public.app-category.music` |
@@ -103,3 +103,4 @@ macOS App Sandbox 有効時、`$HOME` は `~/Library/Containers/club.chronista.d
 ## Status log
 
 - 2026-12-06: 初版作成（`mem_1ChjKXzbsZ1NnAaL8aZgZd`）。
+- 2026-12-06: Bundle ID を `tech.anycreative.darknight` / `tech.anycreative.darknight.vision`、Team 表記を `ANYCREATIVE, K.K. (3EQKG4B352)` に統一（`mem_1Chjho5bz5Lw5BBXeUcwA3`）。
