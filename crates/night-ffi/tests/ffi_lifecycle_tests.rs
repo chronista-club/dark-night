@@ -1,15 +1,17 @@
-// Action: mem_1ChfL19xRwj9Jhkr6B8XEs
-// Spec: docs/spec/08-visionos-immersive-space.md (REQ-M3-002)
+// Action: mem_1ChfL19xRwj9Jhkr6B8XEs, mem_1Chm3m3fva3YZL2Gvz4gGF
+// Spec: docs/spec/08-visionos-immersive-space.md (REQ-M3-002), docs/spec/10-standalone-demo-and-i18n.md (REQ-W2F-003)
 
 use night_core::{
     ControlSurfaceState, DnvpPacket, Lpd8Knob, RIG_GPU_BUFFER_BYTES, ResonanceInput, TimeUs,
 };
 use night_ffi::{
     NightEyeViewC, night_engine_active_pattern_index, night_engine_advance_frame,
-    night_engine_fill_eye_buffers, night_engine_free, night_engine_ingest_dnvp,
-    night_engine_is_remote_live, night_engine_is_story_playing, night_engine_new,
-    night_engine_pattern_count, night_engine_rewind_story, night_engine_select_pattern,
-    night_engine_set_exposure_scale, night_engine_set_story_playing,
+    night_engine_effective_knob, night_engine_fill_eye_buffers, night_engine_free,
+    night_engine_ingest_dnvp, night_engine_is_demo_enabled, night_engine_is_remote_live,
+    night_engine_is_story_playing, night_engine_new, night_engine_pattern_count,
+    night_engine_release_overrides, night_engine_rewind_story, night_engine_select_pattern,
+    night_engine_set_demo_enabled, night_engine_set_exposure_scale, night_engine_set_knob,
+    night_engine_set_story_playing, night_engine_trigger_flash,
 };
 
 #[test]
@@ -116,6 +118,102 @@ fn req_m3_002_ffi_engine_runs_story_patterns_stereo_eyes_and_live_dnvp_sync() {
         night_engine_rewind_story(eng, 25.0);
         night_engine_advance_frame(eng, 25.1);
         assert!(night_engine_is_story_playing(eng));
+
+        night_engine_free(eng);
+    }
+}
+
+#[test]
+fn req_w2f_003_ffi_standalone_sculpt_controls_knobs_flash_demo_toggle_and_release() {
+    unsafe {
+        let eng = night_engine_new(false);
+        assert!(!eng.is_null());
+        assert!(night_engine_is_demo_enabled(eng));
+
+        // Direct standalone knob sculpting (1 = CeilingIntensity, 3 = AccentMix)
+        night_engine_set_knob(eng, 1, 0.88);
+        night_engine_set_knob(eng, 3, 0.24);
+        assert!((night_engine_effective_knob(eng, 1) - 0.88).abs() < 1e-4);
+        assert!((night_engine_effective_knob(eng, 3) - 0.24).abs() < 1e-4);
+
+        // Toggle demo pulse & trigger flash cleanly without Mac / MIDI hardware
+        night_engine_set_demo_enabled(eng, false);
+        assert!(!night_engine_is_demo_enabled(eng));
+        night_engine_advance_frame(eng, 2.0);
+        let mut u_before = [0u8; 256];
+        let mut r_before = [0u8; RIG_GPU_BUFFER_BYTES];
+        let eye = NightEyeViewC {
+            position: [0.0, 1.65, 4.5],
+            right: [1.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            forward: [0.0, 0.0, -1.0],
+            tangents: [1.0, 1.0, 1.0, 1.0],
+            depth_proj: [0.0, 0.1],
+        };
+        assert!(night_engine_fill_eye_buffers(
+            eng,
+            &eye,
+            u_before.as_mut_ptr(),
+            r_before.as_mut_ptr()
+        ));
+
+        night_engine_trigger_flash(eng, 2.05);
+        night_engine_advance_frame(eng, 2.06);
+        let mut u_flash = [0u8; 256];
+        let mut r_flash = [0u8; RIG_GPU_BUFFER_BYTES];
+        assert!(night_engine_fill_eye_buffers(
+            eng,
+            &eye,
+            u_flash.as_mut_ptr(),
+            r_flash.as_mut_ptr()
+        ));
+        assert_ne!(u_before, u_flash, "flash trigger must boost scene lighting");
+
+        // Release manual overrides at t=30.0s glides smoothly over 0.35s (not a 1-frame snap)
+        night_engine_set_knob(eng, 1, 0.02);
+        night_engine_advance_frame(eng, 30.0);
+        let mut u_override = [0u8; 256];
+        let mut r_override = [0u8; RIG_GPU_BUFFER_BYTES];
+        assert!(night_engine_fill_eye_buffers(
+            eng,
+            &eye,
+            u_override.as_mut_ptr(),
+            r_override.as_mut_ptr()
+        ));
+
+        night_engine_release_overrides(eng, 30.0);
+        night_engine_advance_frame(eng, 30.12);
+        let mut u_mid = [0u8; 256];
+        let mut r_mid = [0u8; RIG_GPU_BUFFER_BYTES];
+        assert!(night_engine_fill_eye_buffers(
+            eng,
+            &eye,
+            u_mid.as_mut_ptr(),
+            r_mid.as_mut_ptr()
+        ));
+
+        night_engine_advance_frame(eng, 35.0);
+        let mut u_settled = [0u8; 256];
+        let mut r_settled = [0u8; RIG_GPU_BUFFER_BYTES];
+        assert!(night_engine_fill_eye_buffers(
+            eng,
+            &eye,
+            u_settled.as_mut_ptr(),
+            r_settled.as_mut_ptr()
+        ));
+
+        assert_ne!(
+            u_mid, u_override,
+            "0.12s after release must have moved away from manual override"
+        );
+        assert_ne!(
+            u_mid, u_settled,
+            "0.12s after release at t=30s must still be smoothly decaying, not snapped in 1 frame"
+        );
+        assert!(
+            night_engine_effective_knob(eng, 1) > 0.70,
+            "releasing overrides must restore baseline 0.75 ceiling intensity"
+        );
 
         night_engine_free(eng);
     }

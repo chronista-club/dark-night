@@ -101,6 +101,18 @@ struct Cli {
     /// Optional Apple Vision Pro UDP target (e.g. 192.168.1.50:7889) for live DNVP state sync
     #[arg(long)]
     vision_target: Option<SocketAddr>,
+
+    /// Enable standalone 124 BPM demo resonance & showcase autoplay on launch
+    #[arg(long)]
+    demo: bool,
+
+    /// Disable standalone demo resonance pulse when FloorBurst is disconnected
+    #[arg(long)]
+    no_demo: bool,
+
+    /// UI display language override (`en`, `ja`, `de`; defaults to saved preference or `en`)
+    #[arg(long)]
+    lang: Option<String>,
 }
 
 fn configure_initial_surface(cli: &Cli) -> ControlSurfaceState {
@@ -137,19 +149,22 @@ mod macos_window {
         BurstBridgeHandle, BurstUiNotification, spawn_floor_burst_bridge,
     };
     use dark_night::lnx_bridge::{BridgeUiNotification, LnxBridgeHandle, spawn_lnx_lpd8_bridge};
+    use dark_night::prefs::{load_user_prefs_or_default, save_user_prefs};
     use dark_night::story_session::StorySession;
     use dark_night::{
         LiveKeyCommand, PatternKeyCommand, apply_live_key_command, apply_pattern_key_command,
+        apply_scroll_sculpt, cursor_to_ceiling_and_accent, next_camera_pad,
     };
     use night_core::{
-        ControlSurfaceState, DnvpPacket, Lpd8InputEvent, Lpd8Knob, ResonanceInput, SpaceBlueprint,
-        TimeUs,
+        AppLocale, ControlSurfaceState, DnvpPacket, HudSnapshot, Lpd8InputEvent, Lpd8Knob,
+        ResonanceInput, SpaceBlueprint, TimeUs, UserPrefs, format_localized_hud_title,
+        resolve_effective_resonance,
     };
     use night_rhi::metal::{MetalBunkerRenderer, MetalWindowSurface};
     use night_script::PatternBank;
     use winit::application::ApplicationHandler;
     use winit::dpi::LogicalSize;
-    use winit::event::{ElementState, WindowEvent};
+    use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
     use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
     use winit::keyboard::{KeyCode, PhysicalKey};
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -233,6 +248,9 @@ mod macos_window {
         lpd8_connected: bool,
         burst_connected: bool,
         burst_disabled: bool,
+        prefs: UserPrefs,
+        prefs_path: std::path::PathBuf,
+        mouse_left_dragging: bool,
         shift_pressed: bool,
         boot_instant: Instant,
         last_reload_poll: Instant,
@@ -267,9 +285,23 @@ mod macos_window {
                 .unwrap_or("wide")
         }
 
+        fn sample_effective_resonance(&self, now: TimeUs) -> ResonanceInput {
+            let live = self.burst_bridge.sample_resonance(now);
+            let (cycle_pos, cycle_dur) = self.story_session.cycle_position_and_duration(now);
+            resolve_effective_resonance(
+                self.burst_connected,
+                self.burst_disabled,
+                self.prefs.standalone_demo,
+                &live,
+                now,
+                cycle_pos,
+                cycle_dur,
+            )
+        }
+
         fn sync_bridges_and_hud(&mut self) {
             let now = self.now_us();
-            let resonance = self.burst_bridge.sample_resonance(now);
+            let resonance = self.sample_effective_resonance(now);
             let rig =
                 self.pattern_bank
                     .evaluate_frame(&self.blueprint, &self.surface_state, &resonance);
@@ -288,61 +320,37 @@ mod macos_window {
 
         fn format_hud_title(&self) -> String {
             let local_now = self.now_us();
-            let cam_id = self.active_camera_id();
-            let k1 = (self
-                .surface_state
-                .effective_knob_unit(Lpd8Knob::CeilingIntensity)
-                * 100.0)
-                .round() as i32;
-            let k2 = (self
-                .surface_state
-                .effective_knob_unit(Lpd8Knob::GridDensity)
-                * 100.0)
-                .round() as i32;
-            let k3 = (self.surface_state.effective_knob_unit(Lpd8Knob::AccentMix) * 100.0).round()
-                as i32;
-            let k4 = (self
-                .surface_state
-                .effective_knob_unit(Lpd8Knob::FloorReflection)
-                * 100.0)
-                .round() as i32;
-            let lpd_badge = if self.lpd8_connected {
-                "LPD8:lnx"
-            } else {
-                "LPD8:wait"
-            };
-            let burst_badge = if self.burst_disabled {
-                "Burst:off"
-            } else if self.burst_connected {
-                "Burst:live"
-            } else {
-                "Burst:wait"
-            };
-            let err_badge = if self.pattern_bank.last_error().is_some() {
-                "!ERR"
-            } else {
-                ""
-            };
             let story_badge = self.story_session.hud_badge(local_now);
-            let state_badge = if self.surface_state.blackout {
-                " [BLACKOUT]"
-            } else {
-                ""
+            let snap = HudSnapshot {
+                lpd8_connected: self.lpd8_connected,
+                burst_connected: self.burst_connected,
+                burst_disabled: self.burst_disabled,
+                demo_active: self.prefs.standalone_demo
+                    && (!self.burst_connected || self.burst_disabled),
+                pattern_name: self.pattern_bank.active_name(),
+                has_pattern_error: self.pattern_bank.last_error().is_some(),
+                story_badge: &story_badge,
+                camera_id: self.active_camera_id(),
+                main_pct: (self
+                    .surface_state
+                    .effective_knob_unit(Lpd8Knob::CeilingIntensity)
+                    * 100.0)
+                    .round() as i32,
+                density_pct: (self
+                    .surface_state
+                    .effective_knob_unit(Lpd8Knob::GridDensity)
+                    * 100.0)
+                    .round() as i32,
+                accent_pct: (self.surface_state.effective_knob_unit(Lpd8Knob::AccentMix) * 100.0)
+                    .round() as i32,
+                floor_pct: (self
+                    .surface_state
+                    .effective_knob_unit(Lpd8Knob::FloorReflection)
+                    * 100.0)
+                    .round() as i32,
+                blackout: self.surface_state.blackout,
             };
-            format!(
-                "DarkNight [{} | {}] — Pat: {}{}{} | Cam: {} | Main: {}% | Dens: {}% | Accent: {}% | Floor: {}%{}",
-                lpd_badge,
-                burst_badge,
-                self.pattern_bank.active_name(),
-                err_badge,
-                story_badge,
-                cam_id,
-                k1,
-                k2,
-                k3,
-                k4,
-                state_badge
-            )
+            format_localized_hud_title(self.prefs.locale, &snap)
         }
     }
 
@@ -464,6 +472,63 @@ mod macos_window {
                 WindowEvent::ModifiersChanged(mods) => {
                     self.shift_pressed = mods.state().shift_key();
                 }
+                WindowEvent::MouseInput { state, button, .. } => match button {
+                    MouseButton::Left => {
+                        self.mouse_left_dragging = state == ElementState::Pressed;
+                    }
+                    MouseButton::Right if state == ElementState::Pressed => {
+                        let local_now = self.now_us();
+                        let surface_playhead = self.burst_bridge.playhead_at(local_now);
+                        let pad = next_camera_pad(
+                            self.surface_state.active_camera_index,
+                            self.blueprint.cameras.len(),
+                        );
+                        self.surface_state.hit_pad(pad, surface_playhead);
+                        self.story_session.on_pad(pad, local_now);
+                        self.sync_bridges_and_hud();
+                    }
+                    _ => {}
+                },
+                WindowEvent::CursorMoved { position, .. } if self.mouse_left_dragging => {
+                    let (w, h) = self
+                        .window
+                        .as_ref()
+                        .map(|win| {
+                            let sz = win.inner_size();
+                            (sz.width, sz.height)
+                        })
+                        .unwrap_or((self.init_width, self.init_height));
+                    let (ceiling, accent) =
+                        cursor_to_ceiling_and_accent(position.x, position.y, w, h);
+                    let local_now = self.now_us();
+                    self.surface_state
+                        .turn_knob(Lpd8Knob::CeilingIntensity, ceiling);
+                    self.surface_state.turn_knob(Lpd8Knob::AccentMix, accent);
+                    self.story_session
+                        .on_knob(Lpd8Knob::CeilingIntensity, ceiling, local_now);
+                    self.story_session
+                        .on_knob(Lpd8Knob::AccentMix, accent, local_now);
+                    self.sync_bridges_and_hud();
+                }
+                WindowEvent::MouseWheel { delta, .. } => {
+                    let (dx, dy) = match delta {
+                        MouseScrollDelta::LineDelta(lx, ly) => (f64::from(lx), f64::from(ly)),
+                        MouseScrollDelta::PixelDelta(px) => (px.x / 24.0, px.y / 24.0),
+                    };
+                    let local_now = self.now_us();
+                    apply_scroll_sculpt(&mut self.surface_state, dx, dy);
+                    let dens = self
+                        .surface_state
+                        .effective_knob_unit(Lpd8Knob::GridDensity);
+                    let temp = self
+                        .surface_state
+                        .effective_knob_unit(Lpd8Knob::ColorTemperature);
+                    self.story_session
+                        .on_knob(Lpd8Knob::GridDensity, dens, local_now);
+                    self.story_session
+                        .on_knob(Lpd8Knob::ColorTemperature, temp, local_now);
+                    self.sync_bridges_and_hud();
+                }
                 WindowEvent::KeyboardInput { event, .. }
                     if event.state == ElementState::Pressed =>
                 {
@@ -534,6 +599,31 @@ mod macos_window {
                                     eprintln!("[capture error] {err}");
                                 }
                             }
+                            self.sync_bridges_and_hud();
+                            return;
+                        }
+                        PhysicalKey::Code(KeyCode::KeyD) => {
+                            self.prefs.standalone_demo = !self.prefs.standalone_demo;
+                            let _ = save_user_prefs(&self.prefs_path, self.prefs);
+                            println!(
+                                "[demo] standalone pulse {}",
+                                if self.prefs.standalone_demo {
+                                    "ON (124 BPM)"
+                                } else {
+                                    "OFF"
+                                }
+                            );
+                            self.sync_bridges_and_hud();
+                            return;
+                        }
+                        PhysicalKey::Code(KeyCode::KeyL) => {
+                            self.prefs.locale = self.prefs.locale.next();
+                            let _ = save_user_prefs(&self.prefs_path, self.prefs);
+                            println!(
+                                "[language] {} ({})",
+                                self.prefs.locale.display_name(),
+                                self.prefs.locale.code()
+                            );
                             self.sync_bridges_and_hud();
                             return;
                         }
@@ -633,16 +723,17 @@ mod macos_window {
 
                         let size = win.inner_size();
                         let now = self.now_us();
-                        let resonance = self.burst_bridge.sample_resonance(now);
+                        let live_playhead = self.burst_bridge.playhead_at(now);
                         if self.story_session.tick_with_surface_clock(
                             now,
-                            resonance.playhead_time_us,
+                            live_playhead,
                             &self.blueprint,
                             &mut self.surface_state,
                             &mut self.pattern_bank,
                         ) {
                             self.burst_bridge.publish_surface(&self.surface_state);
                         }
+                        let resonance = self.sample_effective_resonance(now);
                         if refresh_hud {
                             win.set_title(&self.format_hud_title());
                         }
@@ -705,9 +796,22 @@ mod macos_window {
             let _ = pattern_bank.select_by_query(q);
         }
 
+        let mut prefs = load_user_prefs_or_default(&paths.preferences_path);
+        if let Some(raw_lang) = &cli.lang
+            && let Some(parsed) = AppLocale::from_code(raw_lang)
+        {
+            prefs.locale = parsed;
+        }
+        if cli.demo {
+            prefs.standalone_demo = true;
+        } else if cli.no_demo {
+            prefs.standalone_demo = false;
+        }
+
         println!(
-            "DarkNight Live EDR Window on '{}' | Pattern: '{}' ({} loaded) | Controls: [P] Story Play/Pause, [Backspace] Rewind, [G] Live Capture, [Tab/Shift+Tab] Pattern, [0] Bypass, [1-4] Camera, [B] Blackout, [Space] Flash, [C] Cue, [R] Auto Release",
+            "DarkNight Live EDR Window on '{}' | Lang: {} | Pattern: '{}' ({} loaded) | Controls: [Drag] Sculpt, [Scroll] Density/Temp, [RightClick/1-4] Camera, [D] Demo, [L] EN/JA/DE, [P] Story, [G] Capture, [Tab] Pattern, [B] Blackout, [Space] Flash, [R] Release",
             renderer.device_name(),
+            prefs.locale.display_name(),
             pattern_bank.active_name(),
             pattern_bank.len()
         );
@@ -739,10 +843,11 @@ mod macos_window {
             )
         };
 
+        let initial_autoplay = cli.autoplay || cli.demo || paths.is_app_bundle;
         let story_session = StorySession::load_optional(
             Some(paths.story.clone()),
             paths.capture_out.clone(),
-            cli.autoplay,
+            initial_autoplay,
             TimeUs(0),
         );
 
@@ -757,6 +862,9 @@ mod macos_window {
             lpd8_connected: false,
             burst_connected: false,
             burst_disabled: cli.no_burst,
+            prefs,
+            prefs_path: paths.preferences_path.clone(),
+            mouse_left_dragging: false,
             shift_pressed: false,
             boot_instant,
             last_reload_poll: boot_instant,
@@ -885,7 +993,10 @@ fn main() -> Result<()> {
             &cli.record,
             cli.fps,
             cli.record_duration,
-            &cli.vision_target,
+            cli.vision_target,
+            cli.demo,
+            cli.no_demo,
+            &cli.lang,
             &surface,
         );
         println!(

@@ -34,6 +34,12 @@ float night_engine_story_duration_sec(const NightVisionEngine *engine);
 void night_engine_rewind_story(NightVisionEngine *engine, double now_sec);
 
 void night_engine_set_exposure_scale(NightVisionEngine *engine, float scale);
+bool night_engine_is_demo_enabled(const NightVisionEngine *engine);
+void night_engine_set_demo_enabled(NightVisionEngine *engine, bool enabled);
+void night_engine_set_knob(NightVisionEngine *engine, int32_t knob_index_1based, float normalized);
+float night_engine_effective_knob(const NightVisionEngine *engine, int32_t knob_index_1based);
+void night_engine_trigger_flash(NightVisionEngine *engine, double now_sec);
+void night_engine_release_overrides(NightVisionEngine *engine, double now_sec);
 
 bool night_engine_ingest_dnvp(
     NightVisionEngine *engine,

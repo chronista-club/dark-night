@@ -94,6 +94,20 @@ impl StorySession {
         self.last_error.as_deref()
     }
 
+    pub fn cycle_position_and_duration(&self, playhead: TimeUs) -> (f64, f64) {
+        if let Some(pl) = &self.player {
+            let dur = pl.spec().duration_sec.max(1.0);
+            let pos = if pl.is_playing() {
+                pl.position_sec(playhead)
+            } else {
+                12.0
+            };
+            (pos, dur)
+        } else {
+            (12.0, 32.0)
+        }
+    }
+
     pub fn hud_badge(&self, playhead: TimeUs) -> String {
         if let Some(rec) = &self.recorder {
             return format!(" | [REC {:.1}s]", rec.elapsed_sec(playhead));
