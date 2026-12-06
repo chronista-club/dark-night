@@ -10,7 +10,7 @@
 | macOS（App Sandbox 検証） | `tech.anycreative.darknight` | `scripts/build-app.sh --sandbox` | `dist/DarkNight.app`（App Sandbox ON） |
 | macOS（Mac App Store / TestFlight） | `tech.anycreative.darknight` | `scripts/build-app.sh --mas [--testflight]` | `dist/DarkNight-<ver>-b<n>.pkg` |
 | macOS（Developer ID 公証配布） | `tech.anycreative.darknight` | `scripts/build-app.sh --dist` | `dist/DarkNight-<ver>.dmg` |
-| visionOS（App Store / TestFlight） | `tech.anycreative.darknight.vision` | `scripts/build-visionos-testflight.sh [--upload]` | `dist/visionos/DarkNightVision.xcarchive` / `.ipa` |
+| visionOS（App Store / TestFlight） | `tech.anycreative.darknight` | `scripts/build-visionos-testflight.sh [--upload]` | `dist/visionos/DarkNightVision.xcarchive` / `.ipa` |
 
 ## Prerequisites（初回のみ）
 
@@ -18,9 +18,8 @@
 2. **TestFlight / App Store 配布用の証明書**（Xcode → Settings → Accounts → Manage Certificates）:
    - `Apple Distribution`（macOS / visionOS 共通のアプリ本体署名）
    - `Mac Installer Distribution`（macOS `.pkg` インストーラ署名）
-3. **App Store Connect App レコード**:
-   - macOS: `tech.anycreative.darknight`
-   - visionOS: `tech.anycreative.darknight.vision`
+3. **App Store Connect App レコード（1 枠同居 Universal App）**:
+   - Bundle ID: `tech.anycreative.darknight`（1 つの App 枠に **macOS** と **visionOS** の両プラットフォームを追加）
 4. **CLI 自動アップロードを使う場合（任意）**:
    - `~/.appstoreconnect/private_keys/AuthKey_<KEY_ID>.p8` を配置し、`ASC_API_KEY_ID` と `ASC_API_ISSUER_ID` を環境変数で渡す（未設定でも Xcode Organizer または Apple **Transporter** アプリへ `.pkg` / `.ipa` をドラッグ＆ドロップして提出可能）。
 
