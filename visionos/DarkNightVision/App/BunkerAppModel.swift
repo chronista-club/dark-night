@@ -15,11 +15,15 @@ final class BunkerAppModel: ObservableObject {
         "08 Cathedral"
     ]
 
+    @Published var language: AppLanguage
     @Published var isImmersiveOpen: Bool = false
     @Published var isStoryPlaying: Bool = true
     @Published var storyPositionSec: Float = 0.0
     @Published var storyDurationSec: Float = 32.0
     @Published var activePatternIndex: Int = 4
+    @Published var isDemoPulseEnabled: Bool
+    @Published var ceilingIntensity: Float = 0.75
+    @Published var accentMix: Float = 0.70
     @Published var exposureScale: Float = 0.78
     @Published var isRemoteLive: Bool = false
     @Published var localAddressHint: String = "UDP :7889"
@@ -31,11 +35,18 @@ final class BunkerAppModel: ObservableObject {
     private var uiTimer: Timer?
 
     init() {
+        let initialLanguage = AppLanguage.loadPersisted()
+        let initialDemo = (UserDefaults.standard.object(forKey: AppLanguage.demoPulseKey) as? Bool) ?? true
+        self.language = initialLanguage
+        self.isDemoPulseEnabled = initialDemo
         self.bootMediaTime = CACurrentMediaTime()
         self.engine = night_engine_new(true)
         if let eng = self.engine {
             night_engine_set_exposure_scale(eng, 0.78)
+            night_engine_set_demo_enabled(eng, initialDemo)
             self.storyDurationSec = night_engine_story_duration_sec(eng)
+            self.ceilingIntensity = night_engine_effective_knob(eng, 1)
+            self.accentMix = night_engine_effective_knob(eng, 3)
         }
         setupUdpSocket(port: 7889)
         self.localAddressHint = Self.detectLocalIPv4().map { "\($0):7889" } ?? "UDP :7889"
@@ -61,6 +72,61 @@ final class BunkerAppModel: ObservableObject {
 
     func elapsedSec() -> Double {
         max(CACurrentMediaTime() - bootMediaTime, 0.0)
+    }
+
+    func setLanguage(_ next: AppLanguage) {
+        guard language != next else { return }
+        language = next
+        next.persist()
+    }
+
+    func setDemoPulse(_ enabled: Bool) {
+        isDemoPulseEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: AppLanguage.demoPulseKey)
+        lock.lock()
+        if let eng = engine {
+            night_engine_set_demo_enabled(eng, enabled)
+        }
+        lock.unlock()
+    }
+
+    func updateCeilingIntensity(_ value: Float) {
+        let clamped = min(max(value, 0.0), 1.0)
+        ceilingIntensity = clamped
+        lock.lock()
+        if let eng = engine {
+            night_engine_set_knob(eng, 1, clamped)
+        }
+        lock.unlock()
+    }
+
+    func updateAccentMix(_ value: Float) {
+        let clamped = min(max(value, 0.0), 1.0)
+        accentMix = clamped
+        lock.lock()
+        if let eng = engine {
+            night_engine_set_knob(eng, 3, clamped)
+        }
+        lock.unlock()
+    }
+
+    func triggerFlash() {
+        let now = elapsedSec()
+        lock.lock()
+        if let eng = engine {
+            night_engine_trigger_flash(eng, now)
+        }
+        lock.unlock()
+    }
+
+    func releaseManualOverrides() {
+        let now = elapsedSec()
+        lock.lock()
+        if let eng = engine {
+            night_engine_release_overrides(eng, now)
+        }
+        lock.unlock()
+        refreshPublishedState()
     }
 
     func toggleStoryPlaying() {
@@ -140,6 +206,9 @@ final class BunkerAppModel: ObservableObject {
         let dur = night_engine_story_duration_sec(eng)
         let pat = Int(night_engine_active_pattern_index(eng))
         let remote = night_engine_is_remote_live(eng, now)
+        let demo = night_engine_is_demo_enabled(eng)
+        let ceil = night_engine_effective_knob(eng, 1)
+        let accent = night_engine_effective_knob(eng, 3)
         lock.unlock()
 
         if isStoryPlaying != playing { isStoryPlaying = playing }
@@ -147,6 +216,9 @@ final class BunkerAppModel: ObservableObject {
         storyDurationSec = max(dur, 1.0)
         if pat >= 0 && activePatternIndex != pat { activePatternIndex = pat }
         if isRemoteLive != remote { isRemoteLive = remote }
+        if isDemoPulseEnabled != demo { isDemoPulseEnabled = demo }
+        if abs(ceilingIntensity - ceil) > 0.005 { ceilingIntensity = ceil }
+        if abs(accentMix - accent) > 0.005 { accentMix = accent }
     }
 
     private func setupUdpSocket(port: UInt16) {

@@ -4,6 +4,7 @@
 pub mod bundle_paths;
 pub mod burst_bridge;
 pub mod lnx_bridge;
+pub mod prefs;
 pub mod story_session;
 pub mod video_export;
 
@@ -97,6 +98,49 @@ pub fn apply_live_key_command(surface: &mut ControlSurfaceState, cmd: LiveKeyCom
         LiveKeyCommand::ColorTempWarmer => {
             surface.nudge_knob(Lpd8Knob::ColorTemperature, -KNOB_STEP)
         }
+    }
+}
+
+/// Maps viewport cursor coordinates `(x, y)` during a left-button drag to
+/// `(ceiling_intensity, accent_mix)` in `[0.0, 1.0]` (top = bright, right = high accent).
+pub fn cursor_to_ceiling_and_accent(x: f64, y: f64, width: u32, height: u32) -> (f64, f64) {
+    let w = f64::from(width.max(1));
+    let h = f64::from(height.max(1));
+    let accent = if x.is_finite() {
+        (x / w).clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    let ceiling = if y.is_finite() {
+        (1.0 - (y / h)).clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    (ceiling, accent)
+}
+
+/// Nudges `GridDensity` (vertical scroll `dy`) and `ColorTemperature` (horizontal scroll `dx`).
+pub fn apply_scroll_sculpt(surface: &mut ControlSurfaceState, dx: f64, dy: f64) {
+    const SCROLL_GAIN: f64 = 0.025;
+    if dy.is_finite() && dy.abs() > 1e-6 {
+        surface.nudge_knob(Lpd8Knob::GridDensity, (dy * SCROLL_GAIN).clamp(-0.20, 0.20));
+    }
+    if dx.is_finite() && dx.abs() > 1e-6 {
+        surface.nudge_knob(
+            Lpd8Knob::ColorTemperature,
+            (dx * SCROLL_GAIN).clamp(-0.20, 0.20),
+        );
+    }
+}
+
+/// Cycles camera selection `Camera1 -> Camera2 -> Camera3 -> Camera4 -> Camera1` on right-click.
+pub fn next_camera_pad(active_camera_index: usize, camera_count: usize) -> Lpd8Pad {
+    let count = camera_count.clamp(1, 4);
+    match (active_camera_index + 1) % count {
+        1 => Lpd8Pad::Camera2,
+        2 => Lpd8Pad::Camera3,
+        3 => Lpd8Pad::Camera4,
+        _ => Lpd8Pad::Camera1,
     }
 }
 

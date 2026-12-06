@@ -1,11 +1,12 @@
 //! `night-ffi` — Apple Vision Pro (`visionOS`) 向け C ABI 空間エンジンブリッジ。
-//! Action: `mem_1ChfL19xRwj9Jhkr6B8XEs`
+//! Action: `mem_1ChfL19xRwj9Jhkr6B8XEs`, `mem_1Chm3m3fva3YZL2Gvz4gGF`
 
 use std::slice;
 
 use night_core::{
-    BunkerGpuUniforms, BunkerRigGpuBuffer, ControlSurfaceState, DnvpPacket, EyeViewPose,
-    RIG_GPU_BUFFER_BYTES, ResonanceInput, SpaceBlueprint, StoryPlayer, StorySpec, TimeUs,
+    BunkerGpuUniforms, BunkerRigGpuBuffer, ControlSurfaceState, DnvpPacket, EyeViewPose, Lpd8Knob,
+    Lpd8Pad, RIG_GPU_BUFFER_BYTES, ResonanceInput, SpaceBlueprint, StoryPlayer, StorySpec, TimeUs,
+    resolve_effective_resonance,
 };
 use night_script::PatternBank;
 
@@ -65,6 +66,7 @@ pub struct NightVisionEngine {
     surface: ControlSurfaceState,
     pattern_bank: PatternBank,
     story_player: StoryPlayer,
+    demo_enabled: bool,
     exposure_scale: f32,
     last_cue: Option<(String, TimeUs)>,
     last_remote_at_sec: Option<f64>,
@@ -85,41 +87,17 @@ fn sec_to_time_us(sec: f64) -> TimeUs {
     TimeUs(us)
 }
 
-fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
-    if (edge1 - edge0).abs() < 1e-9 {
-        return if x >= edge1 { 1.0 } else { 0.0 };
-    }
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn standalone_resonance(
-    playhead: TimeUs,
-    cycle_pos_sec: f64,
-    cycle_dur_sec: f64,
-) -> ResonanceInput {
-    let t = (playhead.0 as f64 / 1_000_000.0).max(0.0);
-    let dur = cycle_dur_sec.max(1.0);
-    let norm = (cycle_pos_sec / dur).clamp(0.0, 1.0);
-
-    let wake = smoothstep(0.03, 0.22, norm);
-    let drop_boost = 0.38 * smoothstep(0.72, 0.77, norm);
-    let taper = 1.0 - 0.84 * smoothstep(0.90, 0.99, norm);
-    let env = (wake + drop_boost) * taper;
-
-    let bpm = 124.0_f64;
-    let beat_pos = (t * (bpm / 60.0)).fract();
-    let kick = (-beat_pos * 5.2).exp();
-    let groove = 0.5 + 0.5 * (t * std::f64::consts::TAU * (bpm / 120.0)).sin();
-
-    ResonanceInput {
-        time_origin_us: TimeUs(0),
-        playhead_time_us: playhead,
-        energy_rms: (0.025 + (0.28 + 0.22 * groove + 0.20 * kick) * env).clamp(0.0, 1.0),
-        energy_peak: (0.04 + (0.42 + 0.56 * kick) * env).clamp(0.0, 1.0),
-        pulse_bpm: Some(bpm),
-        cue_kind: None,
-        cue_at_time_us: None,
+fn knob_from_1based(idx: i32) -> Option<Lpd8Knob> {
+    match idx {
+        1 => Some(Lpd8Knob::CeilingIntensity),
+        2 => Some(Lpd8Knob::GridDensity),
+        3 => Some(Lpd8Knob::AccentMix),
+        4 => Some(Lpd8Knob::FloorReflection),
+        5 => Some(Lpd8Knob::ColorTemperature),
+        6 => Some(Lpd8Knob::CameraOrbit),
+        7 => Some(Lpd8Knob::ResonanceBlend),
+        8 => Some(Lpd8Knob::MasterDimmer),
+        _ => None,
     }
 }
 
@@ -168,6 +146,7 @@ impl NightVisionEngine {
             surface,
             pattern_bank,
             story_player,
+            demo_enabled: true,
             exposure_scale: 0.78,
             last_cue: None,
             last_remote_at_sec: None,
@@ -218,7 +197,15 @@ impl NightVisionEngine {
             } else {
                 12.0
             };
-            let mut r = standalone_resonance(now_us, pos, self.story_player.spec().duration_sec);
+            let mut r = resolve_effective_resonance(
+                false,
+                false,
+                self.demo_enabled,
+                &self.remote_resonance,
+                now_us,
+                pos,
+                self.story_player.spec().duration_sec,
+            );
             if let Some((ref kind, at)) = self.last_cue {
                 r.cue_kind = Some(kind.clone());
                 r.cue_at_time_us = Some(at);
@@ -378,6 +365,89 @@ pub unsafe extern "C" fn night_engine_set_exposure_scale(
     if scale.is_finite() {
         eng.exposure_scale = scale.clamp(0.05, 2.5);
     }
+}
+
+/// # Safety
+/// `engine` must be null or a valid pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_is_demo_enabled(engine: *const NightVisionEngine) -> bool {
+    let Some(eng) = (unsafe { engine.as_ref() }) else {
+        return false;
+    };
+    eng.demo_enabled
+}
+
+/// # Safety
+/// `engine` must be null or a valid mutable pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_set_demo_enabled(
+    engine: *mut NightVisionEngine,
+    enabled: bool,
+) {
+    let Some(eng) = (unsafe { engine.as_mut() }) else {
+        return;
+    };
+    eng.demo_enabled = enabled;
+}
+
+/// # Safety
+/// `engine` must be null or a valid mutable pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_set_knob(
+    engine: *mut NightVisionEngine,
+    knob_index_1based: i32,
+    normalized: f32,
+) {
+    let Some(eng) = (unsafe { engine.as_mut() }) else {
+        return;
+    };
+    let Some(knob) = knob_from_1based(knob_index_1based) else {
+        return;
+    };
+    if normalized.is_finite() {
+        eng.surface
+            .turn_knob(knob, f64::from(normalized).clamp(0.0, 1.0));
+    }
+}
+
+/// # Safety
+/// `engine` must be null or a valid pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_effective_knob(
+    engine: *const NightVisionEngine,
+    knob_index_1based: i32,
+) -> f32 {
+    let Some(eng) = (unsafe { engine.as_ref() }) else {
+        return 0.0;
+    };
+    let Some(knob) = knob_from_1based(knob_index_1based) else {
+        return 0.0;
+    };
+    eng.surface.effective_knob_unit(knob) as f32
+}
+
+/// # Safety
+/// `engine` must be null or a valid mutable pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_trigger_flash(engine: *mut NightVisionEngine, now_sec: f64) {
+    let Some(eng) = (unsafe { engine.as_mut() }) else {
+        return;
+    };
+    eng.surface.hit_pad(Lpd8Pad::Flash, sec_to_time_us(now_sec));
+}
+
+/// # Safety
+/// `engine` must be null or a valid mutable pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_release_overrides(
+    engine: *mut NightVisionEngine,
+    now_sec: f64,
+) {
+    let Some(eng) = (unsafe { engine.as_mut() }) else {
+        return;
+    };
+    eng.surface
+        .hit_pad(Lpd8Pad::ReleaseOverrides, sec_to_time_us(now_sec));
 }
 
 /// # Safety

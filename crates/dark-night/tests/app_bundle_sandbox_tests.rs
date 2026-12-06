@@ -1,5 +1,5 @@
-// Action: mem_1ChjKXzbsZ1NnAaL8aZgZd
-// Spec: docs/spec/09-app-store-testflight.md (REQ-MAS-002)
+// Action: mem_1ChjKXzbsZ1NnAaL8aZgZd, mem_1Chm3m3fva3YZL2Gvz4gGF
+// Spec: docs/spec/09-app-store-testflight.md (REQ-MAS-002), docs/spec/10-standalone-demo-and-i18n.md (REQ-W2F-002, REQ-W2F-003)
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -7,6 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use dark_night::bundle_paths::{
     RuntimePathOverrides, bundle_resources_dir_from_exe, resolve_runtime_paths,
 };
+use dark_night::prefs::{load_user_prefs_or_default, save_user_prefs};
+use dark_night::{apply_scroll_sculpt, cursor_to_ceiling_and_accent, next_camera_pad};
+use night_core::{AppLocale, ControlSurfaceState, Lpd8Knob, Lpd8Pad, UserPrefs};
 
 fn unique_temp_dir(label: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -68,10 +71,15 @@ fn req_mas_002_resolves_bundled_resources_and_sandbox_writable_capture_out() {
     assert_eq!(resolved.club, res.join("clubs/bunker.kdl"));
     assert_eq!(resolved.shaders_dir, res.join("shaders"));
     assert_eq!(resolved.patterns_dir, res.join("patterns"));
-    assert_eq!(resolved.story, res.join("stories/bunker_session.kdl"));
+    assert_eq!(resolved.story, res.join("stories/showcase_32s.kdl"));
+    assert!(resolved.is_app_bundle);
     assert_eq!(
         resolved.capture_out,
         sandbox_home.join("Library/Application Support/DarkNight/stories/captured_latest.kdl")
+    );
+    assert_eq!(
+        resolved.preferences_path,
+        sandbox_home.join("Library/Application Support/DarkNight/preferences.kdl")
     );
 
     // 2. Explicit CLI flags always win even inside .app bundle
@@ -101,10 +109,67 @@ fn req_mas_002_resolves_bundled_resources_and_sandbox_writable_capture_out() {
     assert_eq!(cli_paths.shaders_dir, Path::new("shaders"));
     assert_eq!(cli_paths.patterns_dir, Path::new("patterns"));
     assert_eq!(cli_paths.story, Path::new("stories/bunker_session.kdl"));
+    assert!(!cli_paths.is_app_bundle);
     assert_eq!(
         cli_paths.capture_out,
         Path::new("stories/captured_latest.kdl")
     );
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn req_w2f_003_mouse_drag_scroll_camera_cycle_and_prefs_persistence_work_standalone() {
+    let tmp = unique_temp_dir("prefs_and_mouse");
+    let prefs_file = tmp.join("DarkNight/preferences.kdl");
+
+    // Missing file defaults to English + standalone_demo = true
+    assert_eq!(
+        load_user_prefs_or_default(&prefs_file),
+        UserPrefs {
+            locale: AppLocale::En,
+            standalone_demo: true,
+        }
+    );
+
+    // Live switch to Deutsch + standalone_demo = false persists cleanly
+    let updated = UserPrefs {
+        locale: AppLocale::De,
+        standalone_demo: false,
+    };
+    save_user_prefs(&prefs_file, updated).expect("save user prefs");
+    assert_eq!(load_user_prefs_or_default(&prefs_file), updated);
+
+    // Viewport drag maps top-right to bright ceiling + strong accent, bottom-left to dark + subtle
+    let (ceil_hi, acc_hi) = cursor_to_ceiling_and_accent(900.0, 100.0, 1000, 1000);
+    assert!((ceil_hi - 0.90).abs() < 1e-6);
+    assert!((acc_hi - 0.90).abs() < 1e-6);
+
+    let (ceil_lo, acc_lo) = cursor_to_ceiling_and_accent(100.0, 900.0, 1000, 1000);
+    assert!((ceil_lo - 0.10).abs() < 1e-6);
+    assert!((acc_lo - 0.10).abs() < 1e-6);
+
+    // Zero dimensions / NaN guard
+    let (safe_c, safe_a) = cursor_to_ceiling_and_accent(f64::NAN, -50.0, 0, 0);
+    assert!(safe_c.is_finite() && (0.0..=1.0).contains(&safe_c));
+    assert!(safe_a.is_finite() && (0.0..=1.0).contains(&safe_a));
+
+    // Scroll sculpt nudges GridDensity (dy, default 1.0) and ColorTemperature (dx, default 0.35)
+    let mut surface = ControlSurfaceState::new();
+    let base_dens = surface.effective_knob_unit(Lpd8Knob::GridDensity);
+    let base_temp = surface.effective_knob_unit(Lpd8Knob::ColorTemperature);
+    apply_scroll_sculpt(&mut surface, 2.0, -4.0);
+    let lowered_dens = surface.effective_knob_unit(Lpd8Knob::GridDensity);
+    assert!(lowered_dens < base_dens);
+    assert!(surface.effective_knob_unit(Lpd8Knob::ColorTemperature) > base_temp);
+    apply_scroll_sculpt(&mut surface, 0.0, 2.0);
+    assert!(surface.effective_knob_unit(Lpd8Knob::GridDensity) > lowered_dens);
+
+    // Right-click camera cycle wraps 0 -> 1 -> 2 -> 3 -> 0
+    assert_eq!(next_camera_pad(0, 4), Lpd8Pad::Camera2);
+    assert_eq!(next_camera_pad(1, 4), Lpd8Pad::Camera3);
+    assert_eq!(next_camera_pad(2, 4), Lpd8Pad::Camera4);
+    assert_eq!(next_camera_pad(3, 4), Lpd8Pad::Camera1);
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

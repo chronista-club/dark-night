@@ -1,7 +1,7 @@
 # 01. Getting Started — DarkNight 起動・ライブ試奏・検証ガイド
 
 > **Status**: Active
-> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 02 (`docs/spec/02-bunker-metal-renderer.md`), spec 03 (`docs/spec/03-lnx-lpd8-bridge.md`), spec 04 (`docs/spec/04-floor-burst-resonance.md`), spec 05 (`docs/spec/05-luau-script-patterns.md`), spec 06 (`docs/spec/06-story-and-capture.md`), spec 07 (`docs/spec/07-shader-fx-and-video-export.md`)
+> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 02 (`docs/spec/02-bunker-metal-renderer.md`), spec 03 (`docs/spec/03-lnx-lpd8-bridge.md`), spec 04 (`docs/spec/04-floor-burst-resonance.md`), spec 05 (`docs/spec/05-luau-script-patterns.md`), spec 06 (`docs/spec/06-story-and-capture.md`), spec 07 (`docs/spec/07-shader-fx-and-video-export.md`), spec 10 (`docs/spec/10-standalone-demo-and-i18n.md`)
 > **対象**: `Cargo.toml`, `clubs/bunker.kdl`, `shaders/`, `crates/dark-night`
 
 ## Overview
@@ -14,7 +14,7 @@
 - Rust `1.85+`（`edition = "2024"` 対応ツールチェーン）
 - Khronos Slang CLI `slangc`（`PATH` 上、または環境変数 `SLANGC` でパス指定）
 - （任意・実機コントローラ利用時）`lnx-server` 常駐環境 + `AKAI LPD8 mk2`（`lnx` の `gear "lpd8"` 経由で自動接続。物理 CoreMIDI 直読みは行わない）
-- （任意・バンド共鳴利用時）`floor-burst server`（既定 `127.0.0.1:7880`。未起動でも単体で動作し、起動すれば自動接続して `[Burst:live]` になる）
+- （任意・バンド共鳴利用時）`floor-burst server`（既定 `127.0.0.1:7880`。未起動でも単体で動作し、起動すれば自動接続して `FloorBurst:LIVE` になる）
 
 ## Usage
 
@@ -34,13 +34,20 @@ cargo run --release -p dark-night -- --patterns-dir ./patterns
 
 # Story シーケンス（stories/bunker_session.kdl）を起動と同時に自動再生する場合
 cargo run --release -p dark-night -- --story stories/bunker_session.kdl --autoplay
+
+# スタンドアロン・デモ演奏モードの明示切替 / 表示言語指定（en [既定] / ja / de）
+cargo run --release -p dark-night -- --demo --lang en
+cargo run --release -p dark-night -- --no-demo --lang ja
 ```
+
+- **単体起動デモ共鳴（`124 BPM`）＆ `.app` ショーケース自動再生**: 物理 MIDI コントローラや `floor-burst` が未接続でも、既定で内蔵 `124 BPM` デモ共鳴（`Demo:124BPM` / `デモ:124BPM`）が働き、起動直後からバンカー空間が呼吸する。`DarkNight.app` バンドルを Finder / TestFlight から起動した場合は `stories/showcase_32s.kdl` も自動再生される。`floor-burst` が繋がった瞬間、自動的に実ストリーム（`FloorBurst:LIVE`）へ優先移行する。
+- **3言語ライブ切替（`English` [Default: `en`] / `日本語` [`ja`] / `Deutsch` [`de`]）**: 初回起動時の既定言語は常に英語（`en`）であり、`L` キーを押すたびに再起動なしで `en -> ja -> de -> en` と HUD 表記が切り替わる。選択した言語とデモ設定は `~/Library/Application Support/DarkNight/preferences.kdl` に自動保存される。
 
 - **Luau パターン再生 ＆ 無停止ホットリロード**: `patterns/*.luau` をエディタや AI エージェントで書き換えて保存すると、`DarkNight` を再ビルドせずに即座に天井 112 枚マトリクスの動き・床面反射・モノリス挙動・LPD8 パッド色が切り替わる（`Tab` / `Shift+Tab` で再生パターンを切り替え可能）。
 - **`story.kdl` 自動進行 ＆ LPD8 ライブキャプチャ**: `P` キーで Story（既定 `stories/bunker_session.kdl`）を再生するとパターン・カメラ・ノブカーブが自動展開し、その上からいつでも LPD8 で Partial Override（`P8` で復帰）できる。`G` キーで手弾き演奏のキャプチャ録音を開始・停止すると `stories/captured_latest.kdl` に保存され、そのまま `P` キーでループ再生できる。
 
-- **`lnx` 連携**: `lnx-server` が稼働しており `lpd8` が空いている場合、自動的に `DarkNight`（`client_id = "dark-night"`）へ割り当てられ、タイトルが `[LPD8:lnx]` となって実機パッドの RGB LED が点灯する。
-- **`floor-burst` 共鳴**: `floor-burst` に接続するとタイトルが `[Burst:live]` となり、`Ladyland` や `floor-burst feed` から流れる音の `.energy` / `.pulse` / `.cue` に天井グリッドと床面反射が実時間 `TimeUs` で共鳴する（二重再生防止のため `DarkNight` 自身はスピーカー出力を行わない）。
+- **`lnx` 連携**: `lnx-server` が稼働しており `lpd8` が空いている場合、自動的に `DarkNight`（`client_id = "dark-night"`）へ割り当てられ、HUD バッジが `LPD8:MIDI` となって実機パッドの RGB LED が点灯する。
+- **`floor-burst` 共鳴**: `floor-burst` に接続すると HUD バッジが `FloorBurst:LIVE` となり、`Ladyland` や `floor-burst feed` から流れる音の `.energy` / `.pulse` / `.cue` に天井グリッドと床面反射が実時間 `TimeUs` で共鳴する（二重再生防止のため `DarkNight` 自身はスピーカー出力を行わない）。
 
 #### 実機 LPD8 mk2 / キーボード対応表
 
@@ -60,6 +67,9 @@ cargo run --release -p dark-night -- --story stories/bunker_session.kdl --autopl
 | — | `Tab` / `Shift+Tab` | 次の `.luau` パターンへ切替 / 前の `.luau` パターンへ切替（`0` キーでスクリプト OFF 素通し） |
 | — | `P` / `Backspace` | `story.kdl` シーケンスの再生・一時停止 / 先頭（`0.0s`）へ頭出し |
 | — | `G` | LPD8 ライブキャプチャ録音 開始 / 停止（停止時に `stories/captured_latest.kdl` へ保存して即時ロード） |
+| — | `D` | スタンドアロン `124 BPM` デモ共鳴パルス ON / OFF 切替（`preferences.kdl` に保存） |
+| — | `L` | 表示言語の無再起動ライブ切替（`English [en]` → `日本語 [ja]` → `Deutsch [de]`、`preferences.kdl` に保存） |
+| — | マウス左ドラッグ / スクロール / 右クリック | MIDI 機材無しでの直接空間造形（左ドラッグ縦＝天井輝度 `K1`・横＝アクセント `K3`、縦スクロール＝密度 `K2`・横スクロール＝色温度 `K5`、右クリック＝カメラ `1..4` 巡回） |
 | — | `Esc` | ウィンドウを終了（LPD8 LED を消灯して `lnx` セッションを切断） |
 
 ### 2. オフスクリーン GPU PNG フレーム出力 ＆ 60fps MP4 サンプル動画書き出し
