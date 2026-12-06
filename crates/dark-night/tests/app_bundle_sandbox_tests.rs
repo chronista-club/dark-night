@@ -56,7 +56,7 @@ fn req_mas_002_resolves_bundled_resources_and_sandbox_writable_capture_out() {
         .join("mako")
         .join("Library")
         .join("Containers")
-        .join("club.chronista.darknight")
+        .join("tech.anycreative.darknight")
         .join("Data");
 
     // 1. Inside .app bundle with no CLI overrides -> Resources/* + Sandbox Application Support capture

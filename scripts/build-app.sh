@@ -80,7 +80,7 @@ Mac App Store / TestFlight ビルドの前提（配布証明書または Provisi
 1. Xcode → Settings → Accounts → Manage Certificates から以下の 2 枚を作成・取得してください:
    - Apple Distribution（または Mac App Distribution）
    - Mac Installer Distribution
-2. Apple Developer Portal / App Store Connect にて Bundle ID `club.chronista.darknight`
+2. Apple Developer Portal / App Store Connect にて Bundle ID `tech.anycreative.darknight`
    （App Group `3EQKG4B352.tech.anycreative.lnx` 有効）の Mac App Store Provisioning Profile を発行し、
    `DARK_NIGHT_PROVISION_PROFILE=/path/to/profile.provisionprofile` を指定してください。
 ※ ローカルでの App Sandbox 実機検証は `scripts/build-app.sh --sandbox` で今すぐ実行できます。
@@ -149,7 +149,7 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
 <dict>
     <key>CFBundleName</key><string>DarkNight</string>
     <key>CFBundleDisplayName</key><string>DarkNight</string>
-    <key>CFBundleIdentifier</key><string>club.chronista.darknight</string>
+    <key>CFBundleIdentifier</key><string>tech.anycreative.darknight</string>
     <key>CFBundleExecutable</key><string>dark-night</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>

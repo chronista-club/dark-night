@@ -29,7 +29,7 @@ final class BunkerSpatialRenderer {
             }
             renderer.runLoop()
         }
-        thread.name = "club.chronista.darknight.vision.render"
+        thread.name = "tech.anycreative.darknight.vision.render"
         thread.qualityOfService = .userInteractive
         thread.start()
     }

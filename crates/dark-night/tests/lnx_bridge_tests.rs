@@ -195,7 +195,7 @@ fn req_m2a_002_paces_initial_led_and_program_get_burst_and_shuts_down_promptly()
 
 #[test]
 fn req_mas_003_resolves_lnx_endpoint_candidates_across_env_app_group_and_sandbox_home() {
-    let sandbox_home = Path::new("/Users/mako/Library/Containers/club.chronista.darknight/Data");
+    let sandbox_home = Path::new("/Users/mako/Library/Containers/tech.anycreative.darknight/Data");
     let candidates = resolve_lnx_endpoint_candidates(
         Some(Path::new("/tmp/custom-lnx-endpoint.json")),
         Some(sandbox_home),

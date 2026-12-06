@@ -6,21 +6,21 @@
 
 | ターゲット | Bundle ID | スクリプト | 出力物 |
 |---|---|---|---|
-| macOS（ローカル高速開発） | `club.chronista.darknight` | `scripts/build-app.sh [--reinstall]` | `dist/DarkNight.app`（非 Sandbox） |
-| macOS（App Sandbox 検証） | `club.chronista.darknight` | `scripts/build-app.sh --sandbox` | `dist/DarkNight.app`（App Sandbox ON） |
-| macOS（Mac App Store / TestFlight） | `club.chronista.darknight` | `scripts/build-app.sh --mas [--testflight]` | `dist/DarkNight-<ver>-b<n>.pkg` |
-| macOS（Developer ID 公証配布） | `club.chronista.darknight` | `scripts/build-app.sh --dist` | `dist/DarkNight-<ver>.dmg` |
-| visionOS（App Store / TestFlight） | `club.chronista.darknight.vision` | `scripts/build-visionos-testflight.sh [--upload]` | `dist/visionos/DarkNightVision.xcarchive` / `.ipa` |
+| macOS（ローカル高速開発） | `tech.anycreative.darknight` | `scripts/build-app.sh [--reinstall]` | `dist/DarkNight.app`（非 Sandbox） |
+| macOS（App Sandbox 検証） | `tech.anycreative.darknight` | `scripts/build-app.sh --sandbox` | `dist/DarkNight.app`（App Sandbox ON） |
+| macOS（Mac App Store / TestFlight） | `tech.anycreative.darknight` | `scripts/build-app.sh --mas [--testflight]` | `dist/DarkNight-<ver>-b<n>.pkg` |
+| macOS（Developer ID 公証配布） | `tech.anycreative.darknight` | `scripts/build-app.sh --dist` | `dist/DarkNight-<ver>.dmg` |
+| visionOS（App Store / TestFlight） | `tech.anycreative.darknight.vision` | `scripts/build-visionos-testflight.sh [--upload]` | `dist/visionos/DarkNightVision.xcarchive` / `.ipa` |
 
 ## Prerequisites（初回のみ）
 
-1. **Team ID**: `3EQKG4B352`（`ANYCREATIVE, K.K.` / `Anycreative Inc.`）で Xcode にサインイン済みであること。
+1. **Team**: `ANYCREATIVE, K.K.`（Team ID: `3EQKG4B352`、旧 Developer ID 証明書上の表記のみ `Anycreative Inc.`）で Xcode にサインイン済みであること。
 2. **TestFlight / App Store 配布用の証明書**（Xcode → Settings → Accounts → Manage Certificates）:
    - `Apple Distribution`（macOS / visionOS 共通のアプリ本体署名）
    - `Mac Installer Distribution`（macOS `.pkg` インストーラ署名）
 3. **App Store Connect App レコード**:
-   - macOS: `club.chronista.darknight`
-   - visionOS: `club.chronista.darknight.vision`
+   - macOS: `tech.anycreative.darknight`
+   - visionOS: `tech.anycreative.darknight.vision`
 4. **CLI 自動アップロードを使う場合（任意）**:
    - `~/.appstoreconnect/private_keys/AuthKey_<KEY_ID>.p8` を配置し、`ASC_API_KEY_ID` と `ASC_API_ISSUER_ID` を環境変数で渡す（未設定でも Xcode Organizer または Apple **Transporter** アプリへ `.pkg` / `.ipa` をドラッグ＆ドロップして提出可能）。
 
@@ -37,7 +37,7 @@
 ./dist/DarkNight.app/Contents/MacOS/dark-night --check
 ```
 
-`DarkNight.app` バンドル内にはビルド時に `slangc` で事前変換された `Contents/Resources/shaders/*.msl` が同梱されるため、配布先の Mac に `slangc` が無くても外部プロセス起動ゼロで動作します。また `[G]` キーによるライブキャプチャは自動的に `~/Library/Containers/club.chronista.darknight/Data/Library/Application Support/DarkNight/stories/captured_latest.kdl`（非 Sandbox 時は `~/Library/Application Support/DarkNight/...`）へ保存されます。
+`DarkNight.app` バンドル内にはビルド時に `slangc` で事前変換された `Contents/Resources/shaders/*.msl` が同梱されるため、配布先の Mac に `slangc` が無くても外部プロセス起動ゼロで動作します。また `[G]` キーによるライブキャプチャは自動的に `~/Library/Containers/tech.anycreative.darknight/Data/Library/Application Support/DarkNight/stories/captured_latest.kdl`（非 Sandbox 時は `~/Library/Application Support/DarkNight/...`）へ保存されます。
 
 ### 2. Mac App Store / TestFlight パッケージ生成・提出
 
