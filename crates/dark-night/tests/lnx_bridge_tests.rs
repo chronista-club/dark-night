@@ -209,6 +209,10 @@ fn req_mas_003_resolves_lnx_endpoint_candidates_across_env_app_group_and_sandbox
                 "/Users/mako/Library/Group Containers/3EQKG4B352.tech.anycreative.lnx/endpoint.json"
             )
             .to_path_buf(),
+            Path::new(
+                "/Users/mako/Library/Group Containers/3EQKG4B352.tech.anycreative.lnx/server/endpoint.json"
+            )
+            .to_path_buf(),
             sandbox_home
                 .join("Library/Application Support/tech.anycreative.lnx-server/endpoint.json"),
         ]
@@ -222,6 +226,10 @@ fn req_mas_003_resolves_lnx_endpoint_candidates_across_env_app_group_and_sandbox
         vec![
             Path::new(
                 "/Users/mako/Library/Group Containers/3EQKG4B352.tech.anycreative.lnx/endpoint.json"
+            )
+            .to_path_buf(),
+            Path::new(
+                "/Users/mako/Library/Group Containers/3EQKG4B352.tech.anycreative.lnx/server/endpoint.json"
             )
             .to_path_buf(),
             Path::new(
@@ -309,6 +317,7 @@ async fn req_mas_003_falls_through_stale_endpoint_json_to_live_lnx_candidate() {
         server_epoch: "epoch-dead".to_string(),
         certificate_der: certs[0].as_ref().to_vec(),
         auth_token: "stale-token".to_string(),
+        pid: None,
     };
     std::fs::write(&stale_path, serde_json::to_vec(&stale_ep).unwrap()).expect("write stale");
 
@@ -320,6 +329,7 @@ async fn req_mas_003_falls_through_stale_endpoint_json_to_live_lnx_candidate() {
         server_epoch: "epoch-live-fallback".to_string(),
         certificate_der: certs[0].as_ref().to_vec(),
         auth_token: "live-token".to_string(),
+        pid: None,
     };
     std::fs::write(&live_path, serde_json::to_vec(&live_ep).unwrap()).expect("write live");
 

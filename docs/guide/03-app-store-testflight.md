@@ -19,7 +19,8 @@
    - `Apple Distribution`（macOS / visionOS 共通のアプリ本体署名）
    - `Mac Installer Distribution`（macOS `.pkg` インストーラ署名）
 3. **App Store Connect App レコード（1 枠同居 Universal App）**:
-   - Bundle ID: `tech.anycreative.darknight`（1 つの App 枠に **macOS** と **visionOS** の両プラットフォームを追加）
+   - App ID: `6843615114`（ストア登録名: `DarkNight for Mac`、アプリ表示名: `DarkNight`）
+   - Bundle ID: `tech.anycreative.darknight`（1 つの App 枠に **macOS** と **visionOS** の両プラットフォームを同居）
 4. **CLI 自動アップロードを使う場合（任意）**:
    - `~/.appstoreconnect/private_keys/AuthKey_<KEY_ID>.p8` を配置し、`ASC_API_KEY_ID` と `ASC_API_ISSUER_ID` を環境変数で渡す（未設定でも Xcode Organizer または Apple **Transporter** アプリへ `.pkg` / `.ipa` をドラッグ＆ドロップして提出可能）。
 
@@ -41,14 +42,11 @@
 ### 2. Mac App Store / TestFlight パッケージ生成・提出
 
 ```bash
-# 署名付き .pkg を生成
-DARK_NIGHT_PROVISION_PROFILE=/path/to/DarkNight_Mac_App_Store.provisionprofile \
-  ./scripts/build-app.sh --mas
+# 署名付き .pkg を生成（~/.config/anycreative-signing/darknight-macos.provisionprofile を自動検出）
+./scripts/build-app.sh --mas
 
-# API キーで TestFlight へ直接アップロードする場合
-ASC_API_KEY_ID=<KeyID> ASC_API_ISSUER_ID=<IssuerID> \
-  DARK_NIGHT_PROVISION_PROFILE=/path/to/DarkNight_Mac_App_Store.provisionprofile \
-  ./scripts/build-app.sh --testflight
+# TestFlight (App ID: 6843615114) へ直接アップロード（asc CLI 優先、無ければ xcrun altool）
+./scripts/build-app.sh --testflight
 ```
 
 ### 3. visionOS App Store / TestFlight アーカイブ・提出
@@ -57,9 +55,8 @@ ASC_API_KEY_ID=<KeyID> ASC_API_ISSUER_ID=<IssuerID> \
 # Slang MSL + 3層 AppIcon.solidimagestack + libnight_ffi.a + Archive + IPA 書き出し
 ./scripts/build-visionos-testflight.sh
 
-# API キーで TestFlight へ直接アップロードする場合
-ASC_API_KEY_ID=<KeyID> ASC_API_ISSUER_ID=<IssuerID> \
-  ./scripts/build-visionos-testflight.sh --upload
+# TestFlight (App ID: 6843615114) へ直接アップロード（asc CLI 優先、無ければ xcrun altool）
+./scripts/build-visionos-testflight.sh --upload
 ```
 
 ## Troubleshooting

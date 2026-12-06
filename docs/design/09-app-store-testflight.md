@@ -1,7 +1,7 @@
 # 09. Mac App Store / visionOS App Store (TestFlight) バンドル・App Sandbox 設計
 
 > **Status**: Active
-> **Related**: spec 09 (`docs/spec/09-app-store-testflight.md`), `mem_1ChjK5XawJnDTwUYUY7sL2`, `mem_1ChjKXzbsZ1NnAaL8aZgZd`, `mem_1ChjKYJVQUqrVtdciHBg8h`, `mem_1Chjho5bz5Lw5BBXeUcwA3`, `mem_1Chjis8nhMCMr5aayi9WHm`
+> **Related**: spec 09 (`docs/spec/09-app-store-testflight.md`), `mem_1ChjK5XawJnDTwUYUY7sL2`, `mem_1ChjKXzbsZ1NnAaL8aZgZd`, `mem_1ChjKYJVQUqrVtdciHBg8h`, `mem_1Chjho5bz5Lw5BBXeUcwA3`, `mem_1Chjis8nhMCMr5aayi9WHm`, `mem_1ChkFvTKrvDQuqoTk7D3yM`
 > **対象**: `crates/night-rhi/src/{lib,slang,metal}.rs`, `crates/dark-night/src/{lib,bundle_paths,lnx_bridge,main}.rs`, `scripts/`, `visionos/`
 
 ## Abstract
@@ -70,7 +70,7 @@ flowchart LR
 macOS App Sandbox 有効時、`$HOME` は `~/Library/Containers/tech.anycreative.darknight/Data` となるため、`lnx-server` が非 Sandbox または別コンテナに書いた `endpoint.json` をそのままでは参照できない。
 純粋関数 `resolve_lnx_endpoint_candidates(env_override: Option<&Path>, home_dir: Option<&Path>) -> Vec<PathBuf>` で以下の候補列を返し、`connect_lnx_from_paths` で先頭から順に JSON 読込＋実 QUIC 接続（`Client::connect`）を試行して最初に疎通成功したエンドポイントを採用する（古い残骸 `endpoint.json` で接続失敗した場合は後続候補へフォールスルーする）：
 1. `LNX_ENDPOINT_PATH`（明示オーバーライド）
-2. Group Container（`home_dir` が `.../Library/Containers/<id>/Data` なら `.../Library/Group Containers/3EQKG4B352.tech.anycreative.lnx/endpoint.json`、通常の `/Users/<name>` なら `~/Library/Group Containers/3EQKG4B352.tech.anycreative.lnx/endpoint.json`）
+2. Group Container（`home_dir` が `.../Library/Containers/<id>/Data` なら `.../Library/Group Containers/3EQKG4B352.tech.anycreative.lnx/{endpoint.json,server/endpoint.json}`、通常の `/Users/<name>` なら `~/Library/Group Containers/3EQKG4B352.tech.anycreative.lnx/{endpoint.json,server/endpoint.json}`）
 3. 標準パス（`$HOME/Library/Application Support/tech.anycreative.lnx-server/endpoint.json`）
 
 ### 4. Entitlements と Info.plist のプラットフォーム境界
@@ -82,7 +82,7 @@ macOS App Sandbox 有効時、`$HOME` は `~/Library/Containers/tech.anycreative
 | App Sandbox | `DarkNight.entitlements` (`--sandbox`) / `DarkNight-MAS.entitlements` (`--mas`): `app-sandbox`, `network.client`, `network.server`, `files.user-selected.read-write`, `application-groups` (`3EQKG4B352.tech.anycreative.lnx`) | OS カーネル常時強制（macOS 用 `com.apple.security.*` は付与しない） |
 | App Icon | `AppIcon.icns` (`iconutil`) | `Assets.xcassets/AppIcon.solidimagestack` (3層 1024×1024 PNG) |
 | Category | `public.app-category.music` | `public.app-category.music` |
-| Encryption Key | 未指定（`club-unison` TLS 1.3 内蔵のため ASC 側で標準申告） | `ITSAppUsesNonExemptEncryption = false`（暗号コード非リンク・平文 UDP のみ） |
+| Encryption Key | `ITSAppUsesNonExemptEncryption = false`（標準 TLS 1.3 ローカル制御通信のみ） | `ITSAppUsesNonExemptEncryption = false`（暗号コード非リンク・平文 UDP のみ） |
 | Luau VM | `mlua` (`luau` インタプリタ・JIT 無効・同梱スクリプトのみ) | 同左（Guideline 2.5.2 完全適合） |
 
 ## やってはいけない（地雷と制約）
@@ -105,3 +105,4 @@ macOS App Sandbox 有効時、`$HOME` は `~/Library/Containers/tech.anycreative
 - 2026-12-06: 初版作成（`mem_1ChjKXzbsZ1NnAaL8aZgZd`）。
 - 2026-12-06: Bundle ID を `tech.anycreative.darknight` / `tech.anycreative.darknight.vision`、Team 表記を `ANYCREATIVE, K.K. (3EQKG4B352)` に統一（`mem_1Chjho5bz5Lw5BBXeUcwA3`）。
 - 2026-12-06: 1 App Store Connect 枠同居（Universal App）裁定により、visionOS 版も `tech.anycreative.darknight` に統一（`mem_1Chjis8nhMCMr5aayi9WHm`）。
+- 2026-12-06: `lnx v0.4.0` 正式タグ追従（`server/endpoint.json` 候補追加）および App ID `6843615114` への `asc builds upload` 対応（`mem_1ChkFvTKrvDQuqoTk7D3yM`）。

@@ -1,7 +1,7 @@
 # 09. Mac App Store / visionOS App Store (TestFlight) 配布レーン開通
 
 > **Status**: Active
-> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 08 (`docs/spec/08-visionos-immersive-space.md`), `mem_1ChjK5XawJnDTwUYUY7sL2`, `mem_1ChjKXzbsZ1NnAaL8aZgZd`, `mem_1Chjho5bz5Lw5BBXeUcwA3`, `mem_1Chjis8nhMCMr5aayi9WHm`
+> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 08 (`docs/spec/08-visionos-immersive-space.md`), `mem_1ChjK5XawJnDTwUYUY7sL2`, `mem_1ChjKXzbsZ1NnAaL8aZgZd`, `mem_1Chjho5bz5Lw5BBXeUcwA3`, `mem_1Chjis8nhMCMr5aayi9WHm`, `mem_1ChkFvTKrvDQuqoTk7D3yM`
 > **対象**: `crates/night-rhi/src/{lib,slang,metal}.rs`, `crates/dark-night/src/{lib,bundle_paths,lnx_bridge,main}.rs`, `scripts/{build-app.sh,build-visionos-rust.sh,build-visionos-testflight.sh,make-appicon.swift,DarkNight.entitlements,DarkNight-MAS.entitlements}`, `visionos/{project.yml,ExportOptions-visionOS-AppStore.plist}`
 
 ## Abstract
@@ -27,7 +27,7 @@
   - 実行バイナリが `<App>.app/Contents/MacOS/dark-night` にある場合、未指定の既定相対パス（`clubs/bunker.kdl`, `shaders`, `patterns`, `stories/bunker_session.kdl`）を `Contents/Resources/` 配下へ自動解決。
   - 既定のライブキャプチャ出力先（`stories/captured_latest.kdl`）は署名済み読取専用の `Contents/Resources/` ではなく、書き込み可能な `$HOME/Library/Application Support/DarkNight/stories/captured_latest.kdl`（App Sandbox 有効時はコンテナ内の `Application Support`）へ自動退避。
 - **`lnx` エンドポイントの App Group 対応探索 (`lnx_bridge`)**:
-  - `LNX_ENDPOINT_PATH` 環境変数 → Team `3EQKG4B352` 共有 App Group コンテナ（`~/Library/Group Containers/3EQKG4B352.tech.anycreative.lnx/endpoint.json`）→ 既定パス（`$HOME/Library/Application Support/tech.anycreative.lnx-server/endpoint.json`）の優先順で探索。
+  - `LNX_ENDPOINT_PATH` 環境変数 → Team `3EQKG4B352` 共有 App Group コンテナ（`~/Library/Group Containers/3EQKG4B352.tech.anycreative.lnx/{endpoint.json,server/endpoint.json}`）→ 既定パス（`$HOME/Library/Application Support/tech.anycreative.lnx-server/endpoint.json`）の優先順で探索。
 - **Mac `.app` バンドル ＆ MAS / TestFlight パイプライン**:
   - `scripts/make-appicon.swift` による `DarkNight` ブランドアイコン生成（Mac `AppIcon.icns` + visionOS 3層 `AppIcon.solidimagestack`）。
   - `scripts/DarkNight.entitlements` および `scripts/DarkNight-MAS.entitlements`（`app-sandbox`, `network.client`, `network.server`, `files.user-selected.read-write`, `application-groups: ["3EQKG4B352.tech.anycreative.lnx"]`、MAS 版はさらに `application-identifier` / `team-identifier` を付与）。
@@ -67,3 +67,4 @@
 - 2026-12-06: 初版作成（`mem_1ChjK5XawJnDTwUYUY7sL2` / `mem_1ChjKXzbsZ1NnAaL8aZgZd`）。
 - 2026-12-06: Bundle ID を運営法人 `ANYCREATIVE, K.K.` (`3EQKG4B352`) 統一規則に合わせ `tech.anycreative.darknight` / `tech.anycreative.darknight.vision` へ更新（`mem_1Chjho5bz5Lw5BBXeUcwA3`）。
 - 2026-12-06: 1 プロダクト = 1 App Store Connect 枠同居の裁定により、macOS / visionOS とも単一 Bundle ID `tech.anycreative.darknight` へ統一（`mem_1Chjis8nhMCMr5aayi9WHm`）。
+- 2026-12-06: `lnx v0.4.0` 正式タグ追従、App Store Connect App ID `6843615114`（ストア登録名 `DarkNight for Mac`、本体表示名 `DarkNight`）への `asc builds upload` 連携を追加（`mem_1ChkFvTKrvDQuqoTk7D3yM`）。

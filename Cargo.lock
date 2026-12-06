@@ -1302,8 +1302,8 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "lnx-client"
-version = "0.3.0"
-source = "git+https://github.com/chronista-club/lnx.git?rev=b4af0e85f9d9903b15f0bfd901379e27e470bb5e#b4af0e85f9d9903b15f0bfd901379e27e470bb5e"
+version = "0.4.0"
+source = "git+https://github.com/chronista-club/lnx.git?tag=v0.4.0#1c6d5ce76a66f2b979af72a8e8fc0076a188a017"
 dependencies = [
  "anyhow",
  "club-unison",
@@ -1316,8 +1316,8 @@ dependencies = [
 
 [[package]]
 name = "lnx-protocol"
-version = "0.3.0"
-source = "git+https://github.com/chronista-club/lnx.git?rev=b4af0e85f9d9903b15f0bfd901379e27e470bb5e#b4af0e85f9d9903b15f0bfd901379e27e470bb5e"
+version = "0.4.0"
+source = "git+https://github.com/chronista-club/lnx.git?tag=v0.4.0#1c6d5ce76a66f2b979af72a8e8fc0076a188a017"
 dependencies = [
  "serde",
  "serde_json",
