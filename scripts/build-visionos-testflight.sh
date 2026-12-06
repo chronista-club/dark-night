@@ -74,7 +74,7 @@ if [ -z "${DIST_CERT}" ]; then
     cat >&2 <<'GUIDE'
 Keychain に `Apple Distribution` 証明書（Team: 3EQKG4B352）が見つかりません。
 Xcode → Settings → Accounts → Manage Certificates から `Apple Distribution` を追加し、
-App Store Connect に Bundle ID `tech.anycreative.darknight.vision` の App レコードを作成してから再実行してください。
+App Store Connect に Bundle ID `tech.anycreative.darknight` の App レコード（visionOS プラットフォーム追加済み）を作成してから再実行してください。
 （生成済みの `dist/visionos/DarkNightVision.xcarchive` は Xcode Organizer からも直接 Distribute App 可能です）
 GUIDE
     exit 1
