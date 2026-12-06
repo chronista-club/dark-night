@@ -22,6 +22,8 @@ CONTENTS="${APP}/Contents"
 ENTITLEMENTS="${REPO_ROOT}/scripts/DarkNight.entitlements"
 MAS_ENTITLEMENTS="${REPO_ROOT}/scripts/DarkNight-MAS.entitlements"
 TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
+ASC_APP_ID="${DARK_NIGHT_ASC_APP_ID:-6843615114}"
+DEFAULT_MAS_PROFILE="${HOME}/.config/anycreative-signing/darknight-macos.provisionprofile"
 
 resolve_slangc() {
     if [ -n "${SLANGC:-}" ]; then echo "${SLANGC}"; return; fi
@@ -67,6 +69,9 @@ for arg in "$@"; do
 done
 
 if [ "$MAS" = "1" ]; then
+    if [ -z "${DARK_NIGHT_PROVISION_PROFILE:-}" ] && [ -f "${DEFAULT_MAS_PROFILE}" ]; then
+        DARK_NIGHT_PROVISION_PROFILE="${DEFAULT_MAS_PROFILE}"
+    fi
     MAS_APP_IDENTITY="${DARK_NIGHT_MAS_APP_IDENTITY:-$(security find-identity -v -p basic 2>/dev/null \
         | grep -E '"(3rd Party Mac Developer Application|Apple Distribution):.*\(3EQKG4B352\)"' \
         | head -1 | sed -E 's/.*"(.*)"/\1/' || true)}"
@@ -159,6 +164,7 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
     <key>DarkNightCommit</key><string>${BUILD_COMMIT}</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
+    <key>ITSAppUsesNonExemptEncryption</key><false/>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSSupportsAutomaticTermination</key><false/>
@@ -216,19 +222,28 @@ if [ "$MAS" = "1" ]; then
     echo "==> 生成完了: ${PKG}"
 
     if [ "$TESTFLIGHT" = "1" ]; then
-        if [ -z "${ASC_API_KEY_ID:-}" ] || [ -z "${ASC_API_ISSUER_ID:-}" ]; then
+        echo "==> TestFlight (App Store Connect App ID: ${ASC_APP_ID}) へアップロード中..."
+        if command -v asc >/dev/null 2>&1; then
+            asc --no-telemetry builds upload \
+                --app "${ASC_APP_ID}" \
+                --pkg "${PKG}" \
+                --version "${SHORT_VERSION}" \
+                --build-number "${BUILD_VERSION}" \
+                --verify-timeout 90s \
+                --if-exists skip
+        elif [ -n "${ASC_API_KEY_ID:-}" ] && [ -n "${ASC_API_ISSUER_ID:-}" ]; then
+            xcrun altool --upload-package "${PKG}" \
+                --type macos \
+                --apiKey "${ASC_API_KEY_ID}" \
+                --apiIssuer "${ASC_API_ISSUER_ID}"
+        else
             cat >&2 <<GUIDE
-App Store Connect API キー環境変数が未設定のため、アップロード手前で停止しました。
-生成済みの ${PKG} を Transnational / Transporter アプリでドロップするか、以下を指定して再実行してください:
+asc CLI または App Store Connect API キー環境変数が未設定のため、アップロード手前で停止しました。
+生成済みの ${PKG} を Transporter アプリでドロップするか、以下を指定して再実行してください:
   ASC_API_KEY_ID=<KeyID> ASC_API_ISSUER_ID=<IssuerID> scripts/build-app.sh --testflight
 GUIDE
             exit 1
         fi
-        echo "==> TestFlight (App Store Connect) へアップロード中..."
-        xcrun altool --upload-package "${PKG}" \
-            --type macos \
-            --apiKey "${ASC_API_KEY_ID}" \
-            --apiIssuer "${ASC_API_ISSUER_ID}"
     fi
 fi
 

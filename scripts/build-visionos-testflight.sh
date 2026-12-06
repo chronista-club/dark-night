@@ -16,6 +16,7 @@ OUT_DIR="${REPO_ROOT}/dist/visionos"
 ARCHIVE_PATH="${OUT_DIR}/DarkNightVision.xcarchive"
 EXPORT_DIR="${OUT_DIR}/export"
 EXPORT_PLIST="${VISION_DIR}/ExportOptions-visionOS-AppStore.plist"
+ASC_APP_ID="${DARK_NIGHT_ASC_APP_ID:-6843615114}"
 
 ARCHIVE_ONLY=0
 UNSIGNED=0
@@ -95,16 +96,24 @@ fi
 echo "==> IPA 完成: ${IPA_FILE}"
 
 if [ "$UPLOAD" = "1" ]; then
-    if [ -z "${ASC_API_KEY_ID:-}" ] || [ -z "${ASC_API_ISSUER_ID:-}" ]; then
+    echo "==> TestFlight (App Store Connect App ID: ${ASC_APP_ID}) へアップロード中..."
+    if command -v asc >/dev/null 2>&1; then
+        asc --no-telemetry builds upload \
+            --app "${ASC_APP_ID}" \
+            --ipa "${IPA_FILE}" \
+            --verify-timeout 90s \
+            --if-exists skip
+    elif [ -n "${ASC_API_KEY_ID:-}" ] && [ -n "${ASC_API_ISSUER_ID:-}" ]; then
+        xcrun altool --upload-package "${IPA_FILE}" \
+            --type visionos \
+            --apiKey "${ASC_API_KEY_ID}" \
+            --apiIssuer "${ASC_API_ISSUER_ID}"
+    else
         cat >&2 <<GUIDE
-ASC_API_KEY_ID / ASC_API_ISSUER_ID が未設定のためアップロード手前で停止しました。
+asc CLI または ASC_API_KEY_ID / ASC_API_ISSUER_ID が未設定のためアップロード手前で停止しました。
 Transporter アプリで ${IPA_FILE} を送信するか、以下で再実行してください:
   ASC_API_KEY_ID=<KeyID> ASC_API_ISSUER_ID=<IssuerID> scripts/build-visionos-testflight.sh --upload
 GUIDE
         exit 1
     fi
-    xcrun altool --upload-package "${IPA_FILE}" \
-        --type visionos \
-        --apiKey "${ASC_API_KEY_ID}" \
-        --apiIssuer "${ASC_API_ISSUER_ID}"
 fi

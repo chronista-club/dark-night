@@ -38,12 +38,9 @@ pub fn resolve_lnx_endpoint_candidates(
     }
     if let Some(home) = home_dir {
         let library_dir = sandbox_host_library_dir(home).unwrap_or_else(|| home.join("Library"));
-        out.push(
-            library_dir
-                .join("Group Containers")
-                .join(LNX_APP_GROUP_ID)
-                .join("endpoint.json"),
-        );
+        let group_dir = library_dir.join("Group Containers").join(LNX_APP_GROUP_ID);
+        out.push(group_dir.join("endpoint.json"));
+        out.push(group_dir.join("server/endpoint.json"));
         out.push(home.join(LNX_APP_SUPPORT_REL));
     }
     out
