@@ -308,9 +308,9 @@ impl SceneRigState {
             0.0,
         ];
 
-        for vec_idx in 0..6 {
+        for (vec_idx, slot) in rig_buf.custom_params.iter_mut().enumerate() {
             let base = vec_idx * 4;
-            rig_buf.custom_params[vec_idx] = [
+            *slot = [
                 clean_f32(self.custom_params[base], 0.0, -1_000.0, 1_000.0),
                 clean_f32(self.custom_params[base + 1], 0.0, -1_000.0, 1_000.0),
                 clean_f32(self.custom_params[base + 2], 0.0, -1_000.0, 1_000.0),

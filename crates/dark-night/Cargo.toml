@@ -34,4 +34,5 @@ lnx-client.workspace = true
 coremidi.workspace = true
 
 [dev-dependencies]
+club-kdl.workspace = true
 tempfile = "3.15"

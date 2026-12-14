@@ -173,3 +173,57 @@ fn req_w2f_003_mouse_drag_scroll_camera_cycle_and_prefs_persistence_work_standal
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn vp_repo_manifest_declares_darknight_name_and_tracked_composited_icon() {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root")
+        .to_path_buf();
+    let manifest_path = repo_root.join(".vp.kdl");
+    let raw = std::fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", manifest_path.display()));
+    let doc = club_kdl::Document::parse(&raw).expect(".vp.kdl must be valid KDL v2");
+    let root = doc.as_node();
+
+    let name = root
+        .child("name")
+        .and_then(|n| n.arg(0))
+        .and_then(|v| v.as_string())
+        .expect(".vp.kdl must define `name`");
+    assert_eq!(name, "DarkNight");
+
+    let icon_rel = root
+        .child("icon")
+        .and_then(|n| n.arg(0))
+        .and_then(|v| v.as_string())
+        .expect(".vp.kdl must define `icon`");
+    assert_eq!(icon_rel, "assets/app-icon.png");
+
+    let icon_path = repo_root.join(icon_rel);
+    let file = std::fs::File::open(&icon_path)
+        .unwrap_or_else(|e| panic!("missing repo icon {}: {e}", icon_path.display()));
+    let decoder = png::Decoder::new(std::io::BufReader::new(file));
+    let mut reader = decoder.read_info().expect("valid PNG header");
+    let info = reader.info();
+    assert_eq!(info.width, info.height, "repo icon must be square");
+    assert!(
+        (128..=4096).contains(&info.width),
+        "repo icon size {} must fit VP raster bounds",
+        info.width
+    );
+    assert_eq!(info.color_type, png::ColorType::Rgba);
+
+    let buf_size = reader.output_buffer_size();
+    let mut pixels = vec![0u8; buf_size];
+    let out = reader.next_frame(&mut pixels).expect("decode PNG pixels");
+    // Center pixel must be opaque (composited full icon, not transparent foreground-only layer)
+    let cx = (out.width as usize) / 2;
+    let cy = (out.height as usize) / 2;
+    let center_alpha = pixels[(cy * (out.width as usize) + cx) * 4 + 3];
+    assert_eq!(
+        center_alpha, 255,
+        "center pixel must be opaque composited icon"
+    );
+}
