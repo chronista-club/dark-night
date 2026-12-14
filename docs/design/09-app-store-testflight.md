@@ -19,6 +19,7 @@ flowchart LR
         RustMac["crates/dark-night (macOS)"]
         RustFFI["crates/night-ffi (visionOS)"]
         IconGen["scripts/make-appicon.swift"]
+        VpIcon["assets/app-icon.png & .vp.kdl"]
     end
 
     subgraph MacPipeline["scripts/build-app.sh"]
@@ -39,6 +40,7 @@ flowchart LR
     Assets --> MacApp
     RustMac --> MacApp
     IconGen --> Icns --> MacApp
+    IconGen --> VpIcon
     MacApp --> Pkg
 
     Slang --> SwiftMSL --> XcArchive
@@ -106,3 +108,4 @@ macOS App Sandbox 有効時、`$HOME` は `~/Library/Containers/tech.anycreative
 - 2026-12-06: Bundle ID を `tech.anycreative.darknight` / `tech.anycreative.darknight.vision`、Team 表記を `ANYCREATIVE, K.K. (3EQKG4B352)` に統一（`mem_1Chjho5bz5Lw5BBXeUcwA3`）。
 - 2026-12-06: 1 App Store Connect 枠同居（Universal App）裁定により、visionOS 版も `tech.anycreative.darknight` に統一（`mem_1Chjis8nhMCMr5aayi9WHm`）。
 - 2026-12-06: `lnx v0.4.0` 正式タグ追従（`server/endpoint.json` 候補追加）および App ID `6843615114` への `asc builds upload` 対応（`mem_1ChkFvTKrvDQuqoTk7D3yM`）。
+- 2026-12-14: `scripts/make-appicon.swift repo-icon` によるフルブリード合成 Repo アイコン `assets/app-icon.png` 生成と Vantage Point マニフェスト `.vp.kdl`（`name "DarkNight"`）を追加（`mem_1Ci11E57CGBZst5988BoQ4`）。

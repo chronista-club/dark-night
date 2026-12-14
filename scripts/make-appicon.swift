@@ -7,6 +7,7 @@
 // 使い方:
 //   swift scripts/make-appicon.swift macos <out.iconset>
 //   swift scripts/make-appicon.swift visionos <out/Assets.xcassets>
+//   swift scripts/make-appicon.swift repo-icon <out.png>
 
 import AppKit
 import CoreGraphics
@@ -172,7 +173,7 @@ func drawMonolith(in ctx: CGContext, rect: CGRect) {
     ctx.strokePath()
 }
 
-func renderMacIcon(size: Int) -> CGImage {
+func renderIconPlate(size: Int, plateScale: CGFloat) -> CGImage {
     let fSize = CGFloat(size)
     guard let ctx = CGContext(
         data: nil,
@@ -188,7 +189,7 @@ func renderMacIcon(size: Int) -> CGImage {
     ctx.setAllowsAntialiasing(true)
     ctx.interpolationQuality = .high
 
-    let plate = fSize * 0.82
+    let plate = fSize * plateScale
     let origin = (fSize - plate) * 0.5
     let rect = CGRect(x: origin, y: origin, width: plate, height: plate)
     let radius = plate * 0.2246
@@ -226,6 +227,16 @@ func renderMacIcon(size: Int) -> CGImage {
 
     guard let img = ctx.makeImage() else { fail("makeImage failed") }
     return img
+}
+
+func renderMacIcon(size: Int) -> CGImage {
+    renderIconPlate(size: size, plateScale: 0.82)
+}
+
+func generateRepoIconPNG(at fileURL: URL, size: Int = 512) throws {
+    let parent = fileURL.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+    try writePNG(renderIconPlate(size: size, plateScale: 1.0), to: fileURL)
 }
 
 func generateMacIconset(at dir: URL) throws {
@@ -368,7 +379,7 @@ func generateVisionSolidImageStack(at xcassetsDir: URL) throws {
 
 let args = CommandLine.arguments
 guard args.count >= 3 else {
-    fail("usage: make-appicon.swift <macos|visionos> <output-dir>")
+    fail("usage: make-appicon.swift <macos|visionos|repo-icon> <output-path>")
 }
 let mode = args[1]
 let outURL = URL(fileURLWithPath: args[2])
@@ -379,8 +390,10 @@ do {
         try generateMacIconset(at: outURL)
     case "visionos":
         try generateVisionSolidImageStack(at: outURL)
+    case "repo-icon":
+        try generateRepoIconPNG(at: outURL)
     default:
-        fail("unknown mode '\(mode)' (expected 'macos' or 'visionos')")
+        fail("unknown mode '\(mode)' (expected 'macos', 'visionos', or 'repo-icon')")
     }
 } catch {
     fail("icon generation failed: \(error)")

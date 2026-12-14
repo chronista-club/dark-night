@@ -306,9 +306,8 @@ impl TimedResonanceBuffer {
         let mut peak = 0.0_f64;
         if total_samples > 0 {
             if codec_tag == 1 {
-                for chunk in payload.chunks_exact(3) {
-                    let s = (unpack_s24le([chunk[0], chunk[1], chunk[2]]) as f64 / S24_SCALE)
-                        .clamp(-1.0, 1.0);
+                for &chunk in payload.as_chunks::<3>().0 {
+                    let s = (unpack_s24le(chunk) as f64 / S24_SCALE).clamp(-1.0, 1.0);
                     let a = s.abs();
                     sum_sq += s * s;
                     if a > peak {
@@ -316,8 +315,8 @@ impl TimedResonanceBuffer {
                     }
                 }
             } else {
-                for chunk in payload.chunks_exact(4) {
-                    let raw = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as f64;
+                for &chunk in payload.as_chunks::<4>().0 {
+                    let raw = f32::from_le_bytes(chunk) as f64;
                     let s = if raw.is_finite() {
                         raw.clamp(-1.0, 1.0)
                     } else {
