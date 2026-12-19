@@ -68,18 +68,28 @@ cargo run --release -p dark-night -- --no-demo --lang ja
 - 優先順位は CLI ＞ 環境変数 ＞ 既定。環境変数の値が不正なときは `[field]` の警告を 1 行出して既定に戻す（CLI の不正値は起動エラー）。
 - `<TARGET>` は `#<name>`（手元の省略形、持ち主なし）か `@<owner>#<name>`（名義付き）の 2 形だけ。`@local` のような予約語は無い。シェルでは `#` がコメントにならないよう `'#studio'` とクォートする。
 
-#### `Ladyland ⇄ club-field ⇄ DarkNight` セッション手順
+#### `Ladyland ⇄ club-field ⇄ DarkNight` セッション手順（VP Chains / CLI）
+
+Vantage Point の R-Peek Chains（または `vp chain run`）から、ワンショット（VP 常時描画負荷ゼロ）でローカル常駐 `#studio` (`[::1]:7879`) を起動・状態確認・停止・完全撤去できる（3 兄弟 `club-field` / `ladyland` / `dark-night` 共通 `slot = "club-field"`）：
 
 ```bash
-# 1. club-field の fieldd を起動（既定で [::1]:7879 に #studio を立てて常駐）
-field up
+# VP Chains からバックグラウンド常駐起動 / 状態確認 / 一時停止 / 完全撤去
+vp chain run field:up
+vp chain run field:ps
+vp chain run field:down
+vp chain run field:remove
+
+# （直接 CLI を使う場合）
+# 1. club-field をバックグラウンド常駐起動（またはフォアグラウンド `field up`）
+field up -d
 
 # 2. Ladyland を起動（既定で [::1]:7879 の #studio に入場）
 
 # 3. DarkNight を起動（既定で [::1]:7879 の #studio に入場）
 cargo run --release -p dark-night
 
-# 4. 様子を確かめる（任意）: Field (#studio @ [::1]:7879) の slot を眺める
+# 4. 様子を確かめる（任意）: 稼働状態 (ps) または slot 購読 (watch)
+field ps
 field watch
 ```
 
