@@ -140,20 +140,46 @@ pub struct HudSnapshot<'a> {
 /// Formats the live window HUD title in `en` / `ja` / `de`, keeping international
 /// music/stage vocabulary (`Pattern`, `Story`, `Cue`, `MIDI`, `BPM`, `FloorBurst`, `LPD8`, `BLACKOUT`).
 pub fn format_localized_hud_title(locale: AppLocale, s: &HudSnapshot<'_>) -> String {
+    format_localized_hud_title_with_field(locale, s, None)
+}
+
+/// `club-field` の接続状態（HUD 表示用）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FieldHudStatus<'a> {
+    /// 正規アドレス（`#studio` / `@anycreative#hq`）
+    pub canonical: &'a str,
+    /// Field 上に音楽信号（`.energy` / `.pulse` / `ladyland.tracks` / ライブ `.cue`）がある
+    pub has_signal: bool,
+}
+
+/// [`format_localized_hud_title`] に `club-field` バッジを加えた版。`field` は接続中のときだけ `Some`。
+/// `FloorBurst:LIVE` が最優先。次に `Field:#studio`、空 Field で Demo 動作中は `Field:#studio+Demo:124BPM`。
+pub fn format_localized_hud_title_with_field(
+    locale: AppLocale,
+    s: &HudSnapshot<'_>,
+    field: Option<FieldHudStatus<'_>>,
+) -> String {
     let lpd_badge = if s.lpd8_connected {
         "LPD8:MIDI"
     } else {
         locale.text("LPD8:Standby", "LPD8:待機", "LPD8:Bereit")
     };
 
-    let burst_badge = if s.burst_connected && !s.burst_disabled {
-        "FloorBurst:LIVE"
-    } else if s.demo_active {
-        locale.text("Demo:124BPM", "デモ:124BPM", "Demo:124BPM")
-    } else if s.burst_disabled {
-        locale.text("FloorBurst:OFF", "FloorBurst:OFF", "FloorBurst:AUS")
-    } else {
-        locale.text("FloorBurst:Standby", "FloorBurst:待機", "FloorBurst:Bereit")
+    let demo_badge = locale.text("Demo:124BPM", "デモ:124BPM", "Demo:124BPM");
+    let burst_live = s.burst_connected && !s.burst_disabled;
+    let burst_badge: std::borrow::Cow<'_, str> = match field {
+        Some(f) if !burst_live && (f.has_signal || !s.demo_active) => {
+            format!("Field:{}", f.canonical).into()
+        }
+        Some(f) if !burst_live => format!("Field:{}+{}", f.canonical, demo_badge).into(),
+        _ if burst_live => "FloorBurst:LIVE".into(),
+        _ if s.demo_active => demo_badge.into(),
+        _ if s.burst_disabled => locale
+            .text("FloorBurst:OFF", "FloorBurst:OFF", "FloorBurst:AUS")
+            .into(),
+        _ => locale
+            .text("FloorBurst:Standby", "FloorBurst:待機", "FloorBurst:Bereit")
+            .into(),
     };
 
     let err_badge = if s.has_pattern_error { "!ERR" } else { "" };

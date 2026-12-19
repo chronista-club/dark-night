@@ -488,6 +488,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
+name = "club-field"
+version = "0.1.0"
+source = "git+https://github.com/chronista-club/club-field.git?rev=5fd9aa801aea3b68855763a4b84a86f5e586e266#5fd9aa801aea3b68855763a4b84a86f5e586e266"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "clap",
+ "club-unison",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "club-kdl"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -695,6 +712,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "club-field",
  "club-kdl",
  "club-unison",
  "coremidi",

@@ -108,3 +108,63 @@ pub fn resolve_effective_resonance(
         cue_at_time_us: None,
     }
 }
+
+/// 共鳴の出どころ（優先順: `FloorBurst` ＞ `ClubField` ＞ `Demo` ＞ `Standby`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResonanceSource {
+    FloorBurst,
+    ClubField,
+    Demo,
+    Standby,
+}
+
+/// `floor-burst` / `club-field` / Demo の接続状況と、それぞれのサンプル。
+#[derive(Clone, Copy, Debug)]
+pub struct LiveResonanceSources<'a> {
+    pub burst_connected: bool,
+    pub burst_disabled: bool,
+    pub burst: &'a ResonanceInput,
+    pub field_connected: bool,
+    pub field_disabled: bool,
+    /// Field 上に `.energy` / `.pulse` / `ladyland.tracks` / ライブ `.cue` のどれかがある
+    pub field_has_signal: bool,
+    pub field: &'a ResonanceInput,
+    pub demo_enabled: bool,
+}
+
+impl LiveResonanceSources<'_> {
+    pub fn active_source(&self) -> ResonanceSource {
+        if self.burst_connected && !self.burst_disabled {
+            ResonanceSource::FloorBurst
+        } else if self.field_connected && !self.field_disabled && self.field_has_signal {
+            ResonanceSource::ClubField
+        } else if self.demo_enabled {
+            ResonanceSource::Demo
+        } else {
+            ResonanceSource::Standby
+        }
+    }
+}
+
+/// [`resolve_effective_resonance`] に `club-field` を加えた調停:
+/// `floor-burst` ＞ `club-field`（接続中・有効・信号あり）＞ `Demo:124BPM` ＞ 無音待機。
+pub fn resolve_effective_resonance_with_field(
+    sources: &LiveResonanceSources<'_>,
+    playhead: TimeUs,
+    cycle_pos_sec: f64,
+    cycle_dur_sec: f64,
+) -> ResonanceInput {
+    match sources.active_source() {
+        ResonanceSource::FloorBurst => sources.burst.clone(),
+        ResonanceSource::ClubField => sources.field.clone(),
+        ResonanceSource::Demo | ResonanceSource::Standby => resolve_effective_resonance(
+            false,
+            false,
+            sources.demo_enabled,
+            sources.burst,
+            playhead,
+            cycle_pos_sec,
+            cycle_dur_sec,
+        ),
+    }
+}

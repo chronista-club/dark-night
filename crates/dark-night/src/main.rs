@@ -66,6 +66,18 @@ struct Cli {
     #[arg(long)]
     no_burst: bool,
 
+    /// club-field to join as a FieldSlave (`#<name>` or `@<owner>#<name>`; env DARK_NIGHT_FIELD_TARGET, default `#studio`)
+    #[arg(long, value_name = "TARGET")]
+    field: Option<night_core::ClubFieldTarget>,
+
+    /// club-field QUIC address (env DARK_NIGHT_FIELD_ADDR, default `[::1]:7879`)
+    #[arg(long, value_name = "SOCKET_ADDR")]
+    field_addr: Option<SocketAddr>,
+
+    /// Run without joining club-field (same as DARK_NIGHT_FIELD=0)
+    #[arg(long)]
+    no_field: bool,
+
     /// Directory containing hot-reloadable .luau pattern scripts (defaults to patterns or bundled resource)
     #[arg(long)]
     patterns_dir: Option<PathBuf>,
@@ -148,6 +160,9 @@ mod macos_window {
     use dark_night::burst_bridge::{
         BurstBridgeHandle, BurstUiNotification, spawn_floor_burst_bridge,
     };
+    use dark_night::field_bridge::{
+        FieldBridgeHandle, FieldUiNotification, resolve_field_config, spawn_club_field_bridge,
+    };
     use dark_night::lnx_bridge::{BridgeUiNotification, LnxBridgeHandle, spawn_lnx_lpd8_bridge};
     use dark_night::prefs::{load_user_prefs_or_default, save_user_prefs};
     use dark_night::story_session::StorySession;
@@ -156,9 +171,10 @@ mod macos_window {
         apply_scroll_sculpt, cursor_to_ceiling_and_accent, next_camera_pad,
     };
     use night_core::{
-        AppLocale, ControlSurfaceState, DnvpPacket, HudSnapshot, Lpd8InputEvent, Lpd8Knob,
-        ResonanceInput, SpaceBlueprint, TimeUs, UserPrefs, format_localized_hud_title,
-        resolve_effective_resonance,
+        AppLocale, ControlSurfaceState, DnvpPacket, FieldHudStatus, HudSnapshot,
+        LiveResonanceSources, Lpd8InputEvent, Lpd8Knob, ResonanceInput, ResonanceSource,
+        SpaceBlueprint, TimeUs, UserPrefs, format_localized_hud_title_with_field,
+        resolve_effective_resonance_with_field,
     };
     use night_rhi::metal::{MetalBunkerRenderer, MetalWindowSurface};
     use night_script::PatternBank;
@@ -176,6 +192,7 @@ mod macos_window {
     enum LiveAppEvent {
         Lnx(BridgeUiNotification),
         Burst(BurstUiNotification),
+        Field(FieldUiNotification),
     }
 
     struct VisionUdpSender {
@@ -245,9 +262,15 @@ mod macos_window {
         story_session: StorySession,
         lnx_bridge: LnxBridgeHandle,
         burst_bridge: BurstBridgeHandle,
+        field_bridge: FieldBridgeHandle,
+        field_target: String,
         lpd8_connected: bool,
         burst_connected: bool,
         burst_disabled: bool,
+        field_connected: bool,
+        field_disabled: bool,
+        /// HUD に最後に出した「Field に音楽信号あり」（遷移時だけタイトルを書き換える）
+        field_signal_shown: bool,
         prefs: UserPrefs,
         prefs_path: std::path::PathBuf,
         mouse_left_dragging: bool,
@@ -285,18 +308,49 @@ mod macos_window {
                 .unwrap_or("wide")
         }
 
+        fn field_has_signal(&self) -> bool {
+            self.field_connected && self.field_bridge.has_musical_signal()
+        }
+
+        fn active_resonance_source(&self) -> ResonanceSource {
+            let quiet = ResonanceInput::default();
+            LiveResonanceSources {
+                burst_connected: self.burst_connected,
+                burst_disabled: self.burst_disabled,
+                burst: &quiet,
+                field_connected: self.field_connected,
+                field_disabled: self.field_disabled,
+                field_has_signal: self.field_has_signal(),
+                field: &quiet,
+                demo_enabled: self.prefs.standalone_demo,
+            }
+            .active_source()
+        }
+
         fn sample_effective_resonance(&self, now: TimeUs) -> ResonanceInput {
-            let live = self.burst_bridge.sample_resonance(now);
+            let burst = self.burst_bridge.sample_resonance(now);
+            let field = self.field_bridge.sample_resonance(now);
             let (cycle_pos, cycle_dur) = self.story_session.cycle_position_and_duration(now);
-            resolve_effective_resonance(
-                self.burst_connected,
-                self.burst_disabled,
-                self.prefs.standalone_demo,
-                &live,
+            resolve_effective_resonance_with_field(
+                &LiveResonanceSources {
+                    burst_connected: self.burst_connected,
+                    burst_disabled: self.burst_disabled,
+                    burst: &burst,
+                    field_connected: self.field_connected,
+                    field_disabled: self.field_disabled,
+                    field_has_signal: self.field_has_signal(),
+                    field: &field,
+                    demo_enabled: self.prefs.standalone_demo,
+                },
                 now,
                 cycle_pos,
                 cycle_dur,
             )
+        }
+
+        fn publish_surface_to_bridges(&self) {
+            self.burst_bridge.publish_surface(&self.surface_state);
+            self.field_bridge.publish_surface(&self.surface_state);
         }
 
         fn sync_bridges_and_hud(&mut self) {
@@ -306,7 +360,7 @@ mod macos_window {
                 self.pattern_bank
                     .evaluate_frame(&self.blueprint, &self.surface_state, &resonance);
             self.lnx_bridge.set_pad_colors(rig.pad_leds);
-            self.burst_bridge.publish_surface(&self.surface_state);
+            self.publish_surface_to_bridges();
             self.vision_sender.emit(
                 &self.surface_state,
                 &resonance,
@@ -325,8 +379,7 @@ mod macos_window {
                 lpd8_connected: self.lpd8_connected,
                 burst_connected: self.burst_connected,
                 burst_disabled: self.burst_disabled,
-                demo_active: self.prefs.standalone_demo
-                    && (!self.burst_connected || self.burst_disabled),
+                demo_active: self.active_resonance_source() == ResonanceSource::Demo,
                 pattern_name: self.pattern_bank.active_name(),
                 has_pattern_error: self.pattern_bank.last_error().is_some(),
                 story_badge: &story_badge,
@@ -350,7 +403,11 @@ mod macos_window {
                     .round() as i32,
                 blackout: self.surface_state.blackout,
             };
-            format_localized_hud_title(self.prefs.locale, &snap)
+            let field = (self.field_connected && !self.field_disabled).then(|| FieldHudStatus {
+                canonical: &self.field_target,
+                has_signal: self.field_has_signal(),
+            });
+            format_localized_hud_title_with_field(self.prefs.locale, &snap, field)
         }
     }
 
@@ -446,6 +503,33 @@ mod macos_window {
                 }
                 LiveAppEvent::Burst(BurstUiNotification::SignalTick) => {
                     if let Some(win) = &self.window {
+                        win.request_redraw();
+                    }
+                }
+                LiveAppEvent::Field(FieldUiNotification::Connected) => {
+                    self.field_connected = true;
+                    self.field_signal_shown = self.field_has_signal();
+                    if let Some(win) = &self.window {
+                        win.set_title(&self.format_hud_title());
+                        win.request_redraw();
+                    }
+                }
+                LiveAppEvent::Field(FieldUiNotification::Disconnected) => {
+                    self.field_connected = false;
+                    self.field_signal_shown = false;
+                    if let Some(win) = &self.window {
+                        win.set_title(&self.format_hud_title());
+                    }
+                }
+                LiveAppEvent::Field(FieldUiNotification::SignalTick) => {
+                    // 空 Field → 信号あり の遷移でだけ HUD バッジ（+Demo の有無）を書き換える
+                    let has_signal = self.field_has_signal();
+                    let refresh_title = has_signal != self.field_signal_shown;
+                    self.field_signal_shown = has_signal;
+                    if let Some(win) = &self.window {
+                        if refresh_title {
+                            win.set_title(&self.format_hud_title());
+                        }
                         win.request_redraw();
                     }
                 }
@@ -731,7 +815,7 @@ mod macos_window {
                             &mut self.surface_state,
                             &mut self.pattern_bank,
                         ) {
-                            self.burst_bridge.publish_surface(&self.surface_state);
+                            self.publish_surface_to_bridges();
                         }
                         let resonance = self.sample_effective_resonance(now);
                         if refresh_hud {
@@ -843,6 +927,31 @@ mod macos_window {
             )
         };
 
+        let field_resolution =
+            resolve_field_config(cli.field.clone(), cli.field_addr, cli.no_field, &|key| {
+                std::env::var(key).ok()
+            });
+        for warning in &field_resolution.warnings {
+            eprintln!("[field] {warning}");
+        }
+        let field_config = field_resolution.config;
+        let field_target = field_config.target.canonical();
+        let field_bridge = if field_config.enabled {
+            let proxy_field = event_loop.create_proxy();
+            spawn_club_field_bridge(
+                field_config.addr,
+                field_config.target.clone(),
+                blueprint.clone(),
+                surface.clone(),
+                boot_instant,
+                move |ev| {
+                    let _ = proxy_field.send_event(LiveAppEvent::Field(ev));
+                },
+            )
+        } else {
+            FieldBridgeHandle::disabled(surface.clone(), field_config.target.clone())
+        };
+
         let initial_autoplay = cli.autoplay || cli.demo || paths.is_app_bundle;
         let story_session = StorySession::load_optional(
             Some(paths.story.clone()),
@@ -859,9 +968,14 @@ mod macos_window {
             story_session,
             lnx_bridge,
             burst_bridge,
+            field_bridge,
+            field_target,
             lpd8_connected: false,
             burst_connected: false,
             burst_disabled: cli.no_burst,
+            field_connected: false,
+            field_disabled: !field_config.enabled,
+            field_signal_shown: false,
             prefs,
             prefs_path: paths.preferences_path.clone(),
             mouse_left_dragging: false,
@@ -985,6 +1099,9 @@ fn main() -> Result<()> {
             cli.height,
             cli.burst,
             cli.no_burst,
+            &cli.field,
+            cli.field_addr,
+            cli.no_field,
             &paths.patterns_dir,
             &cli.pattern,
             &paths.story,

@@ -3,6 +3,7 @@
 
 pub mod bundle_paths;
 pub mod burst_bridge;
+pub mod field_bridge;
 pub mod lnx_bridge;
 pub mod prefs;
 pub mod story_session;

@@ -5,6 +5,7 @@ pub mod blueprint;
 pub mod burst_resonance;
 pub mod demo;
 pub mod eval;
+pub mod field_resonance;
 pub mod locale;
 pub mod lpd8_midi;
 pub mod rig;
@@ -22,9 +23,19 @@ pub use burst_resonance::{
     ENERGY_SLOT, OutboundFeedItem, OutboundSurfaceTracker, PRESENCE_SLOT, PULSE_SLOT,
     TIMELINE_SLOT, TimedResonanceBuffer,
 };
-pub use demo::{DEMO_BPM, evaluate_demo_resonance, resolve_effective_resonance};
+pub use demo::{
+    DEMO_BPM, LiveResonanceSources, ResonanceSource, evaluate_demo_resonance,
+    resolve_effective_resonance, resolve_effective_resonance_with_field,
+};
 pub use eval::{EvaluatedSpaceEntity, EvaluatedSpaceFrame, ResonanceInput, TimeUs, evaluate_space};
-pub use locale::{AppLocale, HudSnapshot, UserPrefs, format_localized_hud_title};
+pub use field_resonance::{
+    ClubFieldTarget, DARK_NIGHT_CUE_LABEL, DEFAULT_FIELD_NAME, FieldResonanceBuffer,
+    FieldTargetError, LADYLAND_TRACKS_SLOT, LadylandTrackSummary,
+};
+pub use locale::{
+    AppLocale, FieldHudStatus, HudSnapshot, UserPrefs, format_localized_hud_title,
+    format_localized_hud_title_with_field,
+};
 pub use lpd8_midi::{
     Lpd8InputEvent, Lpd8MidiMapper, Rgb8, derive_logical_pad_colors, encode_lpd8_led_sysex,
     encode_lpd8_program_get, swap_pad_rows,
