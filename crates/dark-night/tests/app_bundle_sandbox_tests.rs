@@ -227,3 +227,119 @@ fn vp_repo_manifest_declares_darknight_name_and_tracked_composited_icon() {
         "center pixel must be opaque composited icon"
     );
 }
+
+#[test]
+fn vp_repo_manifest_declares_club_field_chains_and_field_ctl_dispatches_safely() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root")
+        .to_path_buf();
+
+    let raw = std::fs::read_to_string(repo_root.join(".vp.kdl")).expect("read .vp.kdl");
+    let doc = club_kdl::Document::parse(&raw).expect(".vp.kdl must parse as KDL v2");
+    let chains: Vec<String> = doc
+        .as_node()
+        .children_named("chain")
+        .filter_map(|n| n.arg(0).and_then(|v| v.as_string()).map(str::to_string))
+        .collect();
+
+    let expected = [
+        ("scripts/chains/field-up.luau", "field:up"),
+        ("scripts/chains/field-ps.luau", "field:ps"),
+        ("scripts/chains/field-down.luau", "field:down"),
+        ("scripts/chains/field-remove.luau", "field:remove"),
+    ];
+    for (rel_path, chain_id) in expected {
+        assert!(
+            chains.iter().any(|c| c == rel_path),
+            ".vp.kdl missing chain {rel_path:?} (found {chains:?})"
+        );
+        let luau_src = std::fs::read_to_string(repo_root.join(rel_path))
+            .unwrap_or_else(|e| panic!("missing {rel_path}: {e}"));
+        assert!(
+            luau_src.contains(&format!("id = \"{chain_id}\"")),
+            "{rel_path} must declare id = \"{chain_id}\""
+        );
+        assert!(
+            luau_src.contains("slot = \"club-field\""),
+            "{rel_path} must declare slot = \"club-field\""
+        );
+    }
+
+    let ctl_script = repo_root.join("scripts/chains/field-ctl.sh");
+    assert!(ctl_script.is_file(), "missing scripts/chains/field-ctl.sh");
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mock_bin = tmp.path().join("mock-field");
+    let log_calls = tmp.path().join("calls.log");
+    std::fs::write(
+        &mock_bin,
+        format!(
+            "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> '{}'\n",
+            log_calls.display()
+        ),
+    )
+    .expect("write mock-field");
+    std::fs::set_permissions(&mock_bin, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod mock-field");
+
+    for (sub, expected_arg) in [
+        ("up", "up -d"),
+        ("ps", "ps"),
+        ("down", "down"),
+        ("remove", "remove"),
+    ] {
+        let status = Command::new("bash")
+            .arg(&ctl_script)
+            .arg(sub)
+            .env("CLUB_FIELD_SERVICE_HOME", tmp.path())
+            .env("CLUB_FIELD_BIN", &mock_bin)
+            .status()
+            .expect("invoke field-ctl.sh");
+        assert!(status.success(), "field-ctl.sh {sub} failed");
+        let logged = std::fs::read_to_string(&log_calls).expect("read calls.log");
+        assert!(
+            logged.lines().last() == Some(expected_arg),
+            "expected {expected_arg:?}, got {logged:?}"
+        );
+    }
+
+    // Fallback cleanup when staged binary does not exist (isolated fake SERVICE_HOME & label)
+    let fake_home = tmp.path().join("fake-home");
+    let agents_dir = fake_home.join("Library/LaunchAgents");
+    let logs_dir = fake_home.join("Library/Logs");
+    let share_dir = fake_home.join(".local/share/club-field");
+    std::fs::create_dir_all(&agents_dir).unwrap();
+    std::fs::create_dir_all(&logs_dir).unwrap();
+    std::fs::create_dir_all(&share_dir).unwrap();
+    let label = "club.chronista.field.dark-night-unit-test";
+    let plist = agents_dir.join(format!("{label}.plist"));
+    let log_file = logs_dir.join("club-field.log");
+    std::fs::write(&plist, "plist").unwrap();
+    std::fs::write(&log_file, "log").unwrap();
+
+    let rm_status = Command::new("bash")
+        .arg(&ctl_script)
+        .arg("remove")
+        .env("CLUB_FIELD_SERVICE_HOME", &fake_home)
+        .env("CLUB_FIELD_BIN", fake_home.join("missing-bin"))
+        .env("CLUB_FIELD_SERVICE_LABEL", label)
+        .status()
+        .expect("invoke field-ctl.sh remove fallback");
+    assert!(rm_status.success());
+    assert!(!plist.exists());
+    assert!(!log_file.exists());
+    assert!(!share_dir.exists());
+
+    let bad_status = Command::new("bash")
+        .arg(&ctl_script)
+        .arg("unknown-subcommand")
+        .env("CLUB_FIELD_SERVICE_HOME", &fake_home)
+        .status()
+        .expect("invoke field-ctl.sh invalid");
+    assert_eq!(bad_status.code(), Some(2));
+}
