@@ -474,6 +474,7 @@ impl OutboundSurfaceTracker {
             out.push(OutboundFeedItem {
                 slot: CUE_SLOT.to_string(),
                 value: json!({
+                    "seq": surface.emitted_cue_count,
                     "kind": "drop",
                     "label": "dark-night",
                 }),

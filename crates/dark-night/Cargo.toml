@@ -22,6 +22,7 @@ night-script.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 club-unison.workspace = true
+club-field.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 png.workspace = true

@@ -19,6 +19,8 @@ repository = "https://github.com/chronista-club/dark-night"
 [workspace.dependencies]
 club-kdl = "0.17"
 club-unison = "2.5"
+# `[lib] name = "field"` だが、package 指定の改名で Rust の extern 名を `club_field` に揃える
+club-field = { package = "club-field", git = "https://github.com/chronista-club/club-field.git", rev = "883d49cf3605aa5df42bcd05149b85dff170f9fe" }
 mlua = { version = "0.12", features = ["luau"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

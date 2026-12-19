@@ -102,3 +102,36 @@ fn req_m3a_003_renders_luau_pattern_to_png_and_switches_live_pattern_commands() 
     dark_night::apply_pattern_key_command(&mut bank, dark_night::PatternKeyCommand::Bypass);
     assert_eq!(bank.active_name(), "off");
 }
+
+/// REQ-FLD-001: `--field` / `--field-addr` / `--no-field` を CLI が受け付け、不正なアドレスは拒否する。
+#[test]
+fn req_fld_001_cli_accepts_field_flags_and_rejects_malformed_target() {
+    let exe = env!("CARGO_BIN_EXE_dark-night");
+    let club = repo_root().join("clubs/bunker.kdl");
+    let ok = std::process::Command::new(exe)
+        .args(["--check", "--club"])
+        .arg(&club)
+        .args([
+            "--field",
+            "@anycreative#anycreative-hq",
+            "--field-addr",
+            "[::1]:7879",
+            "--no-field",
+        ])
+        .output()
+        .expect("run dark-night --check");
+    assert!(
+        ok.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    let bad = std::process::Command::new(exe)
+        .args(["--check", "--club"])
+        .arg(&club)
+        .args(["--field", "@local"])
+        .output()
+        .expect("run dark-night --check");
+    assert!(!bad.status.success(), "`@local` must be rejected");
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("--field"));
+}
