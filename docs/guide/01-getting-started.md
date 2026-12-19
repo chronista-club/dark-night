@@ -71,17 +71,16 @@ cargo run --release -p dark-night -- --no-demo --lang ja
 #### `Ladyland ⇄ club-field ⇄ DarkNight` セッション手順
 
 ```bash
-# 1. club-field の fieldd を起動し、#studio（持ち主なし）を手元に持つ
-#    （club-field CLI の既定ポートは仮の [::1]:7880 なので、Ladyland / DarkNight の既定 [::1]:7879 を明示する）
-field up --owner '' --name studio --listen '[::1]:7879'
+# 1. club-field の fieldd を起動（既定で [::1]:7879 に #studio を立てて常駐）
+field up
 
-# 2. Ladyland を起動し、Field の接続先を #studio にする（Ladyland 側の設定）
+# 2. Ladyland を起動（既定で [::1]:7879 の #studio に入場）
 
 # 3. DarkNight を起動（既定で [::1]:7879 の #studio に入場）
 cargo run --release -p dark-night
 
-# 4. 様子を確かめる（任意）: Field の slot を眺める
-field watch --owner '' --name studio --connect '[::1]:7879'
+# 4. 様子を確かめる（任意）: Field (#studio @ [::1]:7879) の slot を眺める
+field watch
 ```
 
 - HUD が `Field:#studio+Demo:124BPM` → `Field:#studio` に変われば `Ladyland` の信号を受けている。

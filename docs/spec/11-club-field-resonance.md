@@ -57,4 +57,4 @@
 
 ## Status log
 
-- 2026-12-19: 初版作成。`club-field` rev `883d49cf3605aa5df42bcd05149b85dff170f9fe`（nightly）に追従（`mem_1Ci8fp9GP8m7ArbhDKgPJd`）。
+- 2026-12-19: 初版作成。`club-field` Step 2 マージ済み rev `5fd9aa801aea3b68855763a4b84a86f5e586e266`（PR #7: `#<name>` / `@<owner>#<name>` & `[::1]:7879` 既定）に追従（`mem_1Ci8fp9GP8m7ArbhDKgPJd`）。
