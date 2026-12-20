@@ -148,7 +148,7 @@ pub fn format_localized_hud_title(locale: AppLocale, s: &HudSnapshot<'_>) -> Str
 pub struct FieldHudStatus<'a> {
     /// 正規アドレス（`#studio` / `@anycreative#hq`）
     pub canonical: &'a str,
-    /// Field 上に音楽信号（`.energy` / `.pulse` / `ladyland.tracks` / ライブ `.cue`）がある
+    /// Field 上に音楽信号（`sound.{guitar,bass,drums,kbd}` / `.pulse` / ライブ `.cue`）がある
     pub has_signal: bool,
 }
 

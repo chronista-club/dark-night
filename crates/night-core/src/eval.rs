@@ -128,6 +128,8 @@ pub fn evaluate_space(
         match kind {
             "blackout" => (0.08, 0.0),
             "break" => (0.55, 0.25 * (-age_sec * 2.5).exp()),
+            "build" => (1.08, 0.75 * (-age_sec * 2.0).exp()),
+            "pulse" => (1.0, 0.90 * (-age_sec * 4.5).exp()),
             "drop" | "downbeat" => (1.0, 1.2 * (-age_sec * 3.0).exp()),
             _ => (1.0, 0.4 * (-age_sec * 3.0).exp()),
         }

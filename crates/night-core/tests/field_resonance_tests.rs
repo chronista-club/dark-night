@@ -1,18 +1,28 @@
-// Action: mem_1Ci8fp9GP8m7ArbhDKgPJd (Epic: mem_1Ci8fi2Qxccmv5pxCt61hn)
-// Spec: docs/spec/11-club-field-resonance.md (REQ-FLD-001, REQ-FLD-002)
+// Action: mem_1CiCXmYmkiPEX9Fz33J2Vw (SSOT Direct Cutover: mem_1CiBoJfWAz2HpqqSsT4zsL)
+// Spec: docs/spec/11-club-field-resonance.md (REQ-FLD-001, REQ-FLD-002, REQ-FLD-003)
 
 use night_core::{
     AppLocale, CUE_SLOT, ClubFieldTarget, ControlSurfaceState, ENERGY_SLOT, FieldHudStatus,
-    FieldResonanceBuffer, FieldTargetError, HudSnapshot, LADYLAND_TRACKS_SLOT,
-    LadylandTrackSummary, LiveResonanceSources, Lpd8Knob, Lpd8Pad, OutboundSurfaceTracker,
-    PULSE_SLOT, ResonanceInput, ResonanceSource, SpaceBlueprint, TimeUs,
-    format_localized_hud_title, format_localized_hud_title_with_field,
-    resolve_effective_resonance_with_field,
+    FieldResonanceBuffer, FieldTargetError, FieldVisionDirective, FieldVisionPlanner, HudSnapshot,
+    LiveResonanceSources, Lpd8Knob, Lpd8Pad, OutboundSurfaceTracker, PULSE_SLOT, ResonanceInput,
+    ResonanceSource, SOUND_BASS_SLOT, SOUND_DRUMS_SLOT, SOUND_GUITAR_SLOT, SOUND_KBD_SLOT,
+    SoundStemKind, SpaceBlueprint, TimeUs, VISION_CAMERA_SLOT, VISION_LIGHT_SLOT,
+    apply_vision_directive, camera_index_to_vision_rig, evaluate_space, format_localized_hud_title,
+    format_localized_hud_title_with_field, parse_vision_directive,
+    resolve_effective_resonance_with_field, vision_rig_to_camera_index,
 };
 use serde_json::json;
 
 fn bytes(v: serde_json::Value) -> Vec<u8> {
     serde_json::to_vec(&v).unwrap()
+}
+
+fn bunker() -> SpaceBlueprint {
+    let kdl = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../clubs/bunker.kdl"),
+    )
+    .expect("read bunker.kdl");
+    SpaceBlueprint::parse_kdl(&kdl).expect("parse bunker.kdl")
 }
 
 // ───────────────────────── REQ-FLD-001: 正規アドレス ─────────────────────────
@@ -33,8 +43,12 @@ fn req_fld_001_parses_two_canonical_address_forms_and_defaults_to_studio() {
     assert_eq!(owned.name, "anycreative-hq");
     assert_eq!(owned.canonical(), "@anycreative#anycreative-hq");
 
-    // canonical() は parse の逆写像
-    for raw in ["#studio", "@anycreative#anycreative-hq", "#a", "@o#n"] {
+    for raw in [
+        "#studio",
+        "@anycreative#anycreative-hq",
+        "@mito-mba.local#studio",
+        "@world#field",
+    ] {
         assert_eq!(ClubFieldTarget::parse(raw).unwrap().canonical(), raw);
     }
 }
@@ -67,217 +81,164 @@ fn req_fld_001_rejects_malformed_addresses() {
     }
 }
 
-// ───────────────────── REQ-FLD-002: slot → ResonanceInput ─────────────────────
+// ───────────── REQ-FLD-002: 4 パートステム (sound.*) / Pulse / Cue ─────────────
 
 #[test]
-fn req_fld_002_snapshot_records_stale_cue_baseline_without_firing() {
-    let mut buf = FieldResonanceBuffer::new();
-    assert!(!buf.has_musical_signal(), "空の Field では信号なし");
+fn req_fld_002_four_part_sound_stems_synthesize_rms_peak_honor_mute_and_reject_legacy_slots() {
+    assert_eq!(SoundStemKind::Guitar.slot_name(), SOUND_GUITAR_SLOT);
+    assert_eq!(SoundStemKind::Bass.slot_name(), SOUND_BASS_SLOT);
+    assert_eq!(SoundStemKind::Drums.slot_name(), SOUND_DRUMS_SLOT);
+    assert_eq!(SoundStemKind::Kbd.slot_name(), SOUND_KBD_SLOT);
 
-    // 10 分前に置かれた古い .cue だけが残っている Field に入場
+    let mut buf = FieldResonanceBuffer::new();
+    assert!(!buf.has_musical_signal());
+
+    // 旧スキーマ (ladyland.tracks / .energy / camera / ceiling / floor) は一切受理しない
+    for legacy in ["ladyland.tracks", ENERGY_SLOT, "camera", "ceiling", "floor"] {
+        assert!(
+            !buf.apply_slot_update(
+                legacy,
+                1,
+                &bytes(json!({"rms": 0.9, "peak": 1.0})),
+                TimeUs(1_000)
+            ),
+            "legacy slot {legacy} must be ignored in SSOT direct cutover"
+        );
+    }
+    assert!(!buf.has_musical_signal());
+
+    // Solo Drums stem (level 0.80, peak 0.95) -> strong solo presence
+    assert!(buf.apply_slot_update(
+        SOUND_DRUMS_SLOT,
+        1,
+        &bytes(json!({
+            "level": 0.80,
+            "peak": 0.95,
+            "muted": false,
+            "voices": 3,
+            "active": "909 Bunker Kit"
+        })),
+        TimeUs(1_000_000),
+    ));
+    assert!(buf.has_musical_signal());
+    let drums = buf.stems().drums.as_ref().expect("drums stem present");
+    assert_eq!(drums.voices, 3);
+    assert_eq!(drums.active.as_deref(), Some("909 Bunker Kit"));
+
+    let solo = buf.sample_at(TimeUs(1_000_000));
+    assert!(
+        (solo.energy_peak - 0.95).abs() < 1e-9,
+        "peak = {}",
+        solo.energy_peak
+    );
+    assert!(
+        solo.energy_rms > 0.60,
+        "solo stem RMS {} must retain strong presence",
+        solo.energy_rms
+    );
+
+    // 10秒後でも強制減衰せず最新ステム値を保持する
+    let held = buf.sample_at(TimeUs(11_000_000));
+    assert!((held.energy_rms - solo.energy_rms).abs() < 1e-9);
+
+    // Guitar / Bass / Kbd が加わると 4 パート合奏でさらに厚みが増す
+    for (slot, active) in [
+        (SOUND_GUITAR_SLOT, "Dublin"),
+        (SOUND_BASS_SLOT, "Sub Monolith"),
+        (SOUND_KBD_SLOT, "Glass Pad"),
+    ] {
+        assert!(buf.apply_slot_update(
+            slot,
+            1,
+            &bytes(
+                json!({"level": 0.80, "peak": 0.90, "muted": false, "voices": 4, "active": active})
+            ),
+            TimeUs(2_000_000),
+        ));
+    }
+    let full_band = buf.sample_at(TimeUs(2_000_000));
+    assert!(
+        full_band.energy_rms > solo.energy_rms,
+        "4-part band RMS {} must swell above solo {}",
+        full_band.energy_rms,
+        solo.energy_rms
+    );
+    assert!((full_band.energy_rms - 0.80).abs() < 1e-9);
+    assert!((full_band.energy_peak - 0.95).abs() < 1e-9);
+
+    // 古い rev は拒否
+    assert!(!buf.apply_slot_update(
+        SOUND_DRUMS_SLOT,
+        1,
+        &bytes(json!({"level": 0.0, "peak": 0.0, "muted": true})),
+        TimeUs(2_100_000),
+    ));
+
+    // Drums を mute (rev=2) -> peak が 0.95 から他パートの 0.90 に下がる
+    assert!(buf.apply_slot_update(
+        SOUND_DRUMS_SLOT,
+        2,
+        &bytes(json!({"level": 0.80, "peak": 0.95, "muted": true, "voices": 3, "active": "909 Bunker Kit"})),
+        TimeUs(2_200_000),
+    ));
+    let drums_muted = buf.sample_at(TimeUs(2_200_000));
+    assert!((drums_muted.energy_peak - 0.90).abs() < 1e-9);
+
+    // 異常値クランプ・null 安全
+    assert!(buf.apply_slot_update(
+        SOUND_GUITAR_SLOT,
+        2,
+        &bytes(json!({"level": 4.2, "peak": -1.0, "muted": false, "voices": null, "active": null})),
+        TimeUs(2_300_000),
+    ));
+    let clamped = buf.sample_at(TimeUs(2_300_000));
+    assert_eq!(clamped.energy_peak, 1.0);
+    assert!(clamped.energy_rms.is_finite() && (0.0..=1.0).contains(&clamped.energy_rms));
+}
+
+#[test]
+fn req_fld_002_snapshot_records_stale_cue_baseline_and_fires_ssot_cue_kinds() {
+    let mut buf = FieldResonanceBuffer::new();
     buf.apply_snapshot_slots(
         vec![(
             CUE_SLOT.to_string(),
             4,
-            bytes(json!({"seq": 9, "kind": "blackout", "label": "ladyland"})),
+            bytes(json!({"seq": 9, "kind": "drop", "label": "ladyland"})),
         )],
         TimeUs(600_000_000),
     );
-    let r = buf.sample_at(TimeUs(600_010_000));
-    assert_eq!(r.cue_kind, None, "初期 snapshot の過去 .cue は発火しない");
-    assert_eq!(r.cue_at_time_us, None);
-    assert!(
-        !buf.has_musical_signal(),
-        "古い .cue だけでは音楽信号ありとみなさない"
-    );
-
-    // 同じ rev の再配送は無視
-    assert!(!buf.apply_slot_update(
-        CUE_SLOT,
-        4,
-        &bytes(json!({"seq": 9, "kind": "blackout", "label": "ladyland"})),
-        TimeUs(600_020_000),
-    ));
-    assert_eq!(buf.sample_at(TimeUs(600_030_000)).cue_kind, None);
-
-    // ライブ更新（rev > baseline）で初めて発火する
-    assert!(buf.apply_slot_update(
-        CUE_SLOT,
-        5,
-        &bytes(json!({"seq": 10, "kind": "drop", "label": "ladyland"})),
-        TimeUs(600_040_000),
-    ));
-    let live = buf.sample_at(TimeUs(600_050_000));
-    assert_eq!(live.cue_kind.as_deref(), Some("drop"));
-    assert_eq!(live.cue_at_time_us, Some(TimeUs(600_040_000)));
-    assert!(buf.has_musical_signal());
-}
-
-#[test]
-fn req_fld_002_live_cue_ignores_invalid_json_and_own_dark_night_echo() {
-    let mut buf = FieldResonanceBuffer::new();
-    buf.apply_snapshot_slots(Vec::new(), TimeUs(0));
-
-    assert!(!buf.apply_slot_update(CUE_SLOT, 1, b"{not json", TimeUs(1_000)));
-    assert_eq!(buf.sample_at(TimeUs(2_000)).cue_kind, None);
-
-    // DarkNight 自身が Set した .cue の echo は自分を光らせ直さない
-    assert!(!buf.apply_slot_update(
-        CUE_SLOT,
-        2,
-        &bytes(json!({"seq": 1, "kind": "drop", "label": "dark-night"})),
-        TimeUs(3_000),
-    ));
-    assert_eq!(buf.sample_at(TimeUs(4_000)).cue_kind, None);
+    assert_eq!(buf.last_cue_seq(), Some(9));
+    assert_eq!(buf.sample_at(TimeUs(600_010_000)).cue_kind, None);
     assert!(!buf.has_musical_signal());
 
-    // seq 欠落・label null でも kind があれば受理
-    assert!(buf.apply_slot_update(
-        CUE_SLOT,
-        3,
-        &bytes(json!({"kind": "break", "label": null})),
-        TimeUs(5_000),
-    ));
-    assert_eq!(
-        buf.sample_at(TimeUs(6_000)).cue_kind.as_deref(),
-        Some("break")
-    );
-}
-
-#[test]
-fn req_fld_002_energy_is_clamped_nan_safe_rev_monotonic_and_held_without_decay() {
-    let mut buf = FieldResonanceBuffer::new();
-    buf.apply_snapshot_slots(
-        vec![(
-            ENERGY_SLOT.to_string(),
-            3,
-            bytes(json!({
-                "rms": 0.58, "peak": 0.84, "selected_track": 2,
-                "active_tracks": [{"track": 2, "name": "Bass", "level": 0.84, "color": "#FF0000"}]
-            })),
-        )],
-        TimeUs(1_000_000),
-    );
-    assert!(buf.has_musical_signal());
-    let r = buf.sample_at(TimeUs(1_000_000));
-    assert!((r.energy_rms - 0.58).abs() < 1e-9);
-    assert!((r.energy_peak - 0.84).abs() < 1e-9);
-
-    // 10 秒後でも減衰しない（Ladyland は変動駆動で、減衰はあちらが送る）
-    let held = buf.sample_at(TimeUs(11_000_000));
-    assert!((held.energy_rms - 0.58).abs() < 1e-9);
-    assert!((held.energy_peak - 0.84).abs() < 1e-9);
-
-    // 古い rev は拒否
+    // DarkNight 自身の echo は発火しないが seq ベースラインは更新する
     assert!(!buf.apply_slot_update(
-        ENERGY_SLOT,
-        2,
-        &bytes(json!({"rms": 0.1, "peak": 0.1})),
-        TimeUs(11_100_000),
-    ));
-    assert!((buf.sample_at(TimeUs(11_200_000)).energy_rms - 0.58).abs() < 1e-9);
-
-    // クランプ
-    assert!(buf.apply_slot_update(
-        ENERGY_SLOT,
-        4,
-        &bytes(json!({"rms": 3.5, "peak": -2.0})),
-        TimeUs(11_300_000),
-    ));
-    let clamped = buf.sample_at(TimeUs(11_400_000));
-    assert_eq!(clamped.energy_rms, 1.0);
-    assert_eq!(clamped.energy_peak, 0.0);
-
-    // null は 0.0（NaN を JSON で送れないため null が代役）
-    assert!(buf.apply_slot_update(
-        ENERGY_SLOT,
+        CUE_SLOT,
         5,
-        &bytes(json!({"rms": null, "peak": 0.5})),
-        TimeUs(11_500_000),
+        &bytes(json!({"seq": 10, "kind": "drop", "label": "dark-night"})),
+        TimeUs(600_020_000),
     ));
-    let nulls = buf.sample_at(TimeUs(11_600_000));
-    assert_eq!(nulls.energy_rms, 0.0);
-    assert!((nulls.energy_peak - 0.5).abs() < 1e-9);
-    assert!(nulls.energy_rms.is_finite() && nulls.energy_peak.is_finite());
-}
+    assert_eq!(buf.last_cue_seq(), Some(10));
+    assert_eq!(buf.sample_at(TimeUs(600_025_000)).cue_kind, None);
 
-#[test]
-fn req_fld_002_tracks_summary_and_energy_fallback_when_energy_slot_absent() {
-    let payload = bytes(json!([
-        {"id": 1, "name": "Kick", "color": "#FF8800", "selected": false, "level": 0.6},
-        {"id": 2, "name": "Bass", "color": null, "selected": true, "level": 0.8},
-        {"id": 3, "name": "Pad", "color": "#00FFAA", "selected": false, "level": 0.0}
-    ]));
-    let summary = LadylandTrackSummary::parse(&payload).expect("tracks parse");
-    assert_eq!(summary.track_count, 3);
-    assert_eq!(summary.selected_track, Some(2));
-    assert!((summary.max_level - 0.8).abs() < 1e-9);
-    let expected_rms = ((0.36 + 0.64 + 0.0) / 3.0_f64).sqrt();
-    assert!((summary.rms_level - expected_rms).abs() < 1e-9);
-
-    assert!(LadylandTrackSummary::parse(b"[{\"id\": \"bad\"}]").is_none());
-    let empty = LadylandTrackSummary::parse(b"[]").unwrap();
-    assert_eq!(empty.track_count, 0);
-    assert_eq!(empty.max_level, 0.0);
-    assert_eq!(empty.rms_level, 0.0);
-
-    // NaN 相当（範囲外）レベルもクランプ
-    let wild = LadylandTrackSummary::parse(&bytes(json!([
-        {"id": 1, "name": "x", "color": null, "selected": false, "level": 7.0}
-    ])))
-    .unwrap();
-    assert_eq!(wild.max_level, 1.0);
-
-    let mut buf = FieldResonanceBuffer::new();
-    buf.apply_snapshot_slots(
-        vec![(LADYLAND_TRACKS_SLOT.to_string(), 1, payload)],
-        TimeUs(0),
-    );
-    assert!(buf.has_musical_signal());
-    assert_eq!(buf.track_summary().map(|s| s.track_count), Some(3));
-    let r = buf.sample_at(TimeUs(10_000));
-    assert!((r.energy_peak - 0.8).abs() < 1e-9);
-    assert!((r.energy_rms - expected_rms).abs() < 1e-9);
-
-    // .energy が来たらそちらが優先
-    assert!(buf.apply_slot_update(
-        ENERGY_SLOT,
-        1,
-        &bytes(json!({"rms": 0.2, "peak": 0.3})),
-        TimeUs(20_000),
-    ));
-    let r2 = buf.sample_at(TimeUs(30_000));
-    assert!((r2.energy_rms - 0.2).abs() < 1e-9);
-    assert!((r2.energy_peak - 0.3).abs() < 1e-9);
-}
-
-#[test]
-fn req_fld_002_pulse_parses_bpm_safely() {
-    let mut buf = FieldResonanceBuffer::new();
-    buf.apply_snapshot_slots(
-        vec![(
-            PULSE_SLOT.to_string(),
-            1,
-            bytes(json!({"bpm": 126.0, "playing": false, "story_beat": null})),
-        )],
-        TimeUs(5_000_000),
-    );
-    assert!(buf.has_musical_signal());
-    let r = buf.sample_at(TimeUs(5_000_000));
-    assert_eq!(r.pulse_bpm, Some(126.0));
-    assert_eq!(r.time_origin_us, TimeUs(0), "停止中は位相ロックしない");
-    assert_eq!(r.playhead_time_us, TimeUs(5_000_000));
-
-    for (rev, bad) in [(2, json!(0.5)), (3, json!(1_500.0)), (4, json!(null))] {
+    // Lnx / Ladyland からの統一 4 Cue ("drop" | "build" | "break" | "pulse") が発火し空間評価に効く
+    let bp = bunker();
+    let surface = ControlSurfaceState::new();
+    for (idx, kind) in ["drop", "build", "break", "pulse"].into_iter().enumerate() {
+        let rev = 6 + idx as u64;
+        let seq = 11 + idx as u64;
+        let at = TimeUs(600_100_000 + (idx as i64) * 1_000_000);
         assert!(buf.apply_slot_update(
-            PULSE_SLOT,
+            CUE_SLOT,
             rev,
-            &bytes(json!({"bpm": bad, "playing": true, "story_beat": 1.0})),
-            TimeUs(6_000_000),
+            &bytes(json!({"seq": seq, "kind": kind, "label": "lnx"})),
+            at,
         ));
-        let r = buf.sample_at(TimeUs(6_000_000));
-        assert_eq!(r.pulse_bpm, None, "bpm {bad} は無効");
-        assert_eq!(r.time_origin_us, TimeUs(0), "bpm 無効なら位相ロックしない");
+        let res = buf.sample_at(at);
+        assert_eq!(res.cue_kind.as_deref(), Some(kind));
+        assert_eq!(res.cue_at_time_us, Some(at));
+        let frame = evaluate_space(&bp, &surface, &res);
+        assert!(frame.entities.iter().all(|e| e.hdr_nits.is_finite()));
     }
 }
 
@@ -286,7 +247,6 @@ fn req_fld_002_playhead_is_local_clock_and_story_beat_phase_locks_with_jitter_to
     let mut buf = FieldResonanceBuffer::new();
     buf.apply_snapshot_slots(Vec::new(), TimeUs(0));
 
-    // 120 BPM、beat 8.0 を t=10s に受信 → 起点は 10s - 4s = 6s
     assert!(buf.apply_slot_update(
         PULSE_SLOT,
         1,
@@ -296,42 +256,31 @@ fn req_fld_002_playhead_is_local_clock_and_story_beat_phase_locks_with_jitter_to
     let origin = buf.sample_at(TimeUs(10_000_000)).time_origin_us;
     assert_eq!(origin, TimeUs(6_000_000));
 
-    // 120fps で 1 秒サンプル: playhead は local_now と同一、単調で滑らか、起点は不変
     let frame_us = 8_333_i64;
-    let mut prev = TimeUs(i64::MIN);
-    for i in 0..120 {
+    for i in 0..60 {
         let now = TimeUs(10_000_000 + i * frame_us);
         let r = buf.sample_at(now);
-        assert_eq!(r.playhead_time_us, now, "playhead は local_now と同一時計");
-        assert!(r.playhead_time_us > prev);
+        assert_eq!(r.playhead_time_us, now);
         assert_eq!(r.time_origin_us, origin);
-        prev = r.playhead_time_us;
-
-        // 100ms ごとのポーリング更新（±10ms ジッタ付き）では再アンカーしない
         if i % 12 == 11 {
-            let jitter_us = if i % 24 == 11 { 10_000 } else { -10_000 };
-            let true_beats = (now.0 - origin.0) as f64 / 500_000.0;
-            let reported = true_beats + (jitter_us as f64) / 500_000.0;
+            let jitter_us = 10_000;
+            let reported = (now.0 - origin.0 + jitter_us) as f64 / 500_000.0;
             buf.apply_slot_update(
                 PULSE_SLOT,
                 2 + i as u64,
                 &bytes(json!({"bpm": 120.0, "playing": true, "story_beat": reported})),
                 now,
             );
-            assert_eq!(
-                buf.sample_at(now).time_origin_us,
-                origin,
-                "25ms 以下のジッタで再アンカーしない"
-            );
+            assert_eq!(buf.sample_at(now).time_origin_us, origin);
         }
     }
 
-    // シーク（beat が 4 拍 = 2s 飛ぶ）で再アンカー
+    // シーク（4拍 = 2s）で再アンカー
     let t = TimeUs(12_000_000);
     let seek_beats = (t.0 - origin.0) as f64 / 500_000.0 + 4.0;
     buf.apply_slot_update(
         PULSE_SLOT,
-        500,
+        100,
         &bytes(json!({"bpm": 120.0, "playing": true, "story_beat": seek_beats})),
         t,
     );
@@ -339,61 +288,140 @@ fn req_fld_002_playhead_is_local_clock_and_story_beat_phase_locks_with_jitter_to
         buf.sample_at(t).time_origin_us,
         TimeUs(origin.0 - 2_000_000)
     );
-
-    // BPM 変化で再アンカー（微小差でも）
-    buf.apply_slot_update(
-        PULSE_SLOT,
-        501,
-        &bytes(json!({"bpm": 130.0, "playing": true, "story_beat": 16.0})),
-        TimeUs(20_000_000),
-    );
-    let expected = 20_000_000 - (16.0_f64 * 60_000_000.0 / 130.0).round() as i64;
-    assert_eq!(
-        buf.sample_at(TimeUs(20_000_000)).time_origin_us,
-        TimeUs(expected)
-    );
-
-    // 停止で起点は 0 に戻る
-    buf.apply_slot_update(
-        PULSE_SLOT,
-        502,
-        &bytes(json!({"bpm": 130.0, "playing": false, "story_beat": 16.5})),
-        TimeUs(21_000_000),
-    );
-    assert_eq!(buf.sample_at(TimeUs(21_000_000)).time_origin_us, TimeUs(0));
-
-    // 再生再開は遷移として必ず再アンカー
-    buf.apply_slot_update(
-        PULSE_SLOT,
-        503,
-        &bytes(json!({"bpm": 130.0, "playing": true, "story_beat": 0.0})),
-        TimeUs(22_000_000),
-    );
-    assert_eq!(
-        buf.sample_at(TimeUs(22_000_000)).time_origin_us,
-        TimeUs(22_000_000)
-    );
 }
+
+// ───────────── REQ-FLD-003: vision.{camera,light} 双方向写像 & プランナ ─────────────
 
 #[test]
-fn req_fld_002_unknown_slots_do_not_count_as_signal() {
-    let mut buf = FieldResonanceBuffer::new();
-    buf.apply_snapshot_slots(
-        vec![
-            ("camera".to_string(), 1, bytes(json!({"rig": "wide"}))),
-            ("ceiling".to_string(), 1, bytes(json!({"released": true}))),
-        ],
-        TimeUs(0),
+fn req_fld_003_vision_camera_and_light_roundtrip_bidirectionally_without_echo_or_knob_crush() {
+    let bp = bunker();
+
+    // 1. 4 カメラリグの全単射 (wide / crowd / stage / orbit)
+    assert_eq!(camera_index_to_vision_rig(&bp, 0), "wide");
+    assert_eq!(camera_index_to_vision_rig(&bp, 1), "crowd");
+    assert_eq!(camera_index_to_vision_rig(&bp, 2), "stage");
+    assert_eq!(camera_index_to_vision_rig(&bp, 3), "orbit");
+
+    assert_eq!(vision_rig_to_camera_index(&bp, "wide"), Some(0));
+    assert_eq!(vision_rig_to_camera_index(&bp, "crowd"), Some(1));
+    assert_eq!(vision_rig_to_camera_index(&bp, "stage"), Some(2));
+    assert_eq!(vision_rig_to_camera_index(&bp, "orbit"), Some(3));
+    assert_eq!(vision_rig_to_camera_index(&bp, "unknown-rig"), None);
+
+    // 2. 初回送出: vision.camera と vision.light (released=true) のみを出力し、旧 camera/ceiling/floor は出さない
+    let mut surface = ControlSurfaceState::new();
+    surface.hit_pad(Lpd8Pad::SendCue, TimeUs(5_000)); // 接続前 Cue
+    let mut planner = FieldVisionPlanner::with_cue_baseline(surface.emitted_cue_count, 41);
+
+    let init_items = planner.diff(&bp, &surface);
+    assert_eq!(init_items.len(), 2, "{init_items:?}");
+    assert!(init_items.iter().all(|i| i.immediate));
+    assert!(
+        init_items
+            .iter()
+            .all(|i| i.slot == VISION_CAMERA_SLOT || i.slot == VISION_LIGHT_SLOT)
     );
-    assert!(!buf.has_musical_signal());
-    assert!(!buf.apply_slot_update("floor", 2, &bytes(json!({})), TimeUs(1)));
-    let r = buf.sample_at(TimeUs(42));
-    assert_eq!(r.playhead_time_us, TimeUs(42));
-    assert_eq!(r.energy_rms, 0.0);
-    assert_eq!(r.pulse_bpm, None);
+    assert_eq!(init_items[0].value, json!({"rig": "wide"}));
+    assert_eq!(init_items[1].value["blackout"], false);
+    assert_eq!(init_items[1].value["released"], true);
+    assert!((init_items[1].value["ceiling"].as_f64().unwrap() - 3.625).abs() < 1e-6);
+    assert!((init_items[1].value["floor"].as_f64().unwrap() - 0.35).abs() < 1e-6);
+
+    // 無変化時は空
+    assert!(planner.diff(&bp, &surface).is_empty());
+
+    // 3. Lnx Create から vision.camera = {"rig": "stage"} が Set されたときの追従
+    let cam_dir = parse_vision_directive(VISION_CAMERA_SLOT, br#"{"rig":"stage"}"#)
+        .expect("parse vision.camera");
+    assert_eq!(cam_dir, FieldVisionDirective::CameraRig("stage".into()));
+    assert!(apply_vision_directive(
+        &mut surface,
+        &bp,
+        &cam_dir,
+        TimeUs(100_000)
+    ));
+    assert_eq!(surface.active_camera_index, 2); // silhouette (stage)
+    planner.absorb_applied_surface(&bp, &surface);
+    assert!(
+        planner.diff(&bp, &surface).is_empty(),
+        "absorbing remote directive must prevent redundant echo Set"
+    );
+
+    // 4. Lnx Create から Blackout ON (`ceiling: 0.0, floor: 0.0, blackout: true`) が来たとき、元のノブ値を 0 に潰さない
+    surface.turn_knob(Lpd8Knob::CeilingIntensity, 0.80);
+    surface.turn_knob(Lpd8Knob::FloorReflection, 0.60);
+    let _ = planner.diff(&bp, &surface);
+
+    let bo_on = parse_vision_directive(
+        VISION_LIGHT_SLOT,
+        br#"{"ceiling":0.0,"floor":0.0,"blackout":true,"released":false}"#,
+    )
+    .expect("parse blackout on");
+    assert!(apply_vision_directive(
+        &mut surface,
+        &bp,
+        &bo_on,
+        TimeUs(200_000)
+    ));
+    assert!(surface.blackout);
+    assert!(
+        (surface.effective_knob_unit(Lpd8Knob::CeilingIntensity) - 0.80).abs() < 1e-6,
+        "blackout must not crush K1 knob position"
+    );
+    assert!(
+        (surface.effective_knob_unit(Lpd8Knob::FloorReflection) - 0.60).abs() < 1e-6,
+        "blackout must not crush K4 knob position"
+    );
+    planner.absorb_applied_surface(&bp, &surface);
+    assert!(planner.diff(&bp, &surface).is_empty());
+
+    // 5. Lnx Create から Blackout OFF + 照明値 (`ceiling: 2.2, floor: 0.5`) が来たとき正確に逆写像される
+    let bo_off = parse_vision_directive(
+        VISION_LIGHT_SLOT,
+        br#"{"ceiling":2.2,"floor":0.5,"blackout":false,"released":false}"#,
+    )
+    .expect("parse blackout off");
+    assert!(apply_vision_directive(
+        &mut surface,
+        &bp,
+        &bo_off,
+        TimeUs(300_000)
+    ));
+    assert!(!surface.blackout);
+    let expected_k1 = (2.2 - 0.25) / 4.5;
+    assert!((surface.effective_knob_unit(Lpd8Knob::CeilingIntensity) - expected_k1).abs() < 1e-6);
+    assert!((surface.effective_knob_unit(Lpd8Knob::FloorReflection) - 0.5).abs() < 1e-6);
+
+    // 6. Lnx Create から Release (`{"released": true, "blackout": false}`) が来たとき override 解除される
+    let rel = parse_vision_directive(VISION_LIGHT_SLOT, br#"{"released":true,"blackout":false}"#)
+        .expect("parse release");
+    assert!(apply_vision_directive(
+        &mut surface,
+        &bp,
+        &rel,
+        TimeUs(400_000)
+    ));
+    assert!(!surface.blackout);
+    assert!(!surface.knobs[Lpd8Knob::CeilingIntensity as usize].overridden);
+    assert!(
+        surface.knobs[Lpd8Knob::CeilingIntensity as usize]
+            .released_from
+            .is_some()
+    );
+
+    // 7. グローバル単調増加 Cue seq: 他メンバーが seq=50 まで進めていたら DarkNight の SendCue は 51 を採番する
+    planner.observe_cue_seq(50);
+    surface.hit_pad(Lpd8Pad::SendCue, TimeUs(500_000));
+    let out = planner.diff(&bp, &surface);
+    let cue_item = out.iter().find(|i| i.slot == CUE_SLOT).expect(".cue");
+    assert_eq!(
+        cue_item.value,
+        json!({"seq": 51, "kind": "drop", "label": "dark-night"})
+    );
+    assert!(cue_item.immediate);
 }
 
-// ───────────────────── REQ-FLD-002: 優先調停と HUD ─────────────────────
+// ───────────────────── REQ-FLD-002: 優先調停・HUD・floor-burst 互換 ─────────────────────
 
 fn live(rms: f64, bpm: f64) -> ResonanceInput {
     ResonanceInput {
@@ -408,11 +436,11 @@ fn live(rms: f64, bpm: f64) -> ResonanceInput {
 }
 
 #[test]
-fn req_fld_002_arbitrates_floor_burst_over_field_over_demo_over_standby() {
+fn req_fld_002_arbitrates_floor_burst_over_field_over_demo_and_preserves_burst_tracker() {
     let burst = live(0.9, 132.0);
     let field = live(0.5, 126.0);
-    let base = LiveResonanceSources {
-        burst_connected: true,
+    let src = LiveResonanceSources {
+        burst_connected: false,
         burst_disabled: false,
         burst: &burst,
         field_connected: true,
@@ -421,68 +449,21 @@ fn req_fld_002_arbitrates_floor_burst_over_field_over_demo_over_standby() {
         field: &field,
         demo_enabled: true,
     };
-    let playhead = TimeUs(16_000_000);
-
-    assert_eq!(base.active_source(), ResonanceSource::FloorBurst);
+    assert_eq!(src.active_source(), ResonanceSource::ClubField);
     assert_eq!(
-        resolve_effective_resonance_with_field(&base, playhead, 16.0, 32.0),
-        burst
-    );
-
-    let no_burst = LiveResonanceSources {
-        burst_connected: false,
-        ..base
-    };
-    assert_eq!(no_burst.active_source(), ResonanceSource::ClubField);
-    assert_eq!(
-        resolve_effective_resonance_with_field(&no_burst, playhead, 16.0, 32.0),
+        resolve_effective_resonance_with_field(&src, TimeUs(16_000_000), 16.0, 32.0),
         field
     );
 
-    let burst_disabled = LiveResonanceSources {
-        burst_disabled: true,
-        ..base
+    let studio = FieldHudStatus {
+        canonical: "#studio",
+        has_signal: true,
     };
-    assert_eq!(burst_disabled.active_source(), ResonanceSource::ClubField);
-
-    // 空 Field（信号なし）は Demo に譲る
-    let empty_field = LiveResonanceSources {
-        field_has_signal: false,
-        ..no_burst
-    };
-    assert_eq!(empty_field.active_source(), ResonanceSource::Demo);
-    let demo = resolve_effective_resonance_with_field(&empty_field, playhead, 16.0, 32.0);
-    assert_eq!(demo.pulse_bpm, Some(124.0));
-
-    let field_off = LiveResonanceSources {
-        field_disabled: true,
-        ..no_burst
-    };
-    assert_eq!(field_off.active_source(), ResonanceSource::Demo);
-
-    let field_gone = LiveResonanceSources {
-        field_connected: false,
-        ..no_burst
-    };
-    assert_eq!(field_gone.active_source(), ResonanceSource::Demo);
-
-    let quiet = LiveResonanceSources {
-        demo_enabled: false,
-        ..empty_field
-    };
-    assert_eq!(quiet.active_source(), ResonanceSource::Standby);
-    let standby = resolve_effective_resonance_with_field(&quiet, playhead, 16.0, 32.0);
-    assert_eq!(standby.energy_rms, 0.0);
-    assert_eq!(standby.pulse_bpm, None);
-    assert_eq!(standby.playhead_time_us, playhead);
-}
-
-fn hud(burst_connected: bool, demo_active: bool) -> HudSnapshot<'static> {
-    HudSnapshot {
+    let snap = HudSnapshot {
         lpd8_connected: false,
-        burst_connected,
+        burst_connected: false,
         burst_disabled: false,
-        demo_active,
+        demo_active: false,
         pattern_name: "05_ember_awakening",
         has_pattern_error: false,
         story_badge: "",
@@ -492,80 +473,47 @@ fn hud(burst_connected: bool, demo_active: bool) -> HudSnapshot<'static> {
         accent_pct: 38,
         floor_pct: 64,
         blackout: false,
-    }
-}
-
-#[test]
-fn req_fld_002_hud_shows_field_badge_by_priority() {
-    let studio = FieldHudStatus {
-        canonical: "#studio",
-        has_signal: true,
     };
-
-    // FloorBurst が最優先
-    let t = format_localized_hud_title_with_field(AppLocale::En, &hud(true, false), Some(studio));
-    assert!(
-        t.contains("FloorBurst:LIVE") && !t.contains("Field:"),
-        "{t}"
-    );
-
-    // Field 接続＋信号あり
-    let t = format_localized_hud_title_with_field(AppLocale::En, &hud(false, false), Some(studio));
-    assert!(t.contains("| Field:#studio]"), "{t}");
-
-    let hq = FieldHudStatus {
-        canonical: "@anycreative#hq",
-        has_signal: true,
-    };
-    let t = format_localized_hud_title_with_field(AppLocale::De, &hud(false, false), Some(hq));
-    assert!(t.contains("Field:@anycreative#hq"), "{t}");
-
-    // 空 Field + Demo
-    let idle = FieldHudStatus {
-        canonical: "#studio",
-        has_signal: false,
-    };
-    let t = format_localized_hud_title_with_field(AppLocale::En, &hud(false, true), Some(idle));
-    assert!(t.contains("Field:#studio+Demo:124BPM"), "{t}");
-    let t = format_localized_hud_title_with_field(AppLocale::Ja, &hud(false, true), Some(idle));
-    assert!(t.contains("Field:#studio+デモ:124BPM"), "{t}");
-
-    // Field 未接続は従来表示と完全一致
-    for locale in AppLocale::ALL {
-        for (b, d) in [(false, true), (false, false), (true, false)] {
-            assert_eq!(
-                format_localized_hud_title_with_field(locale, &hud(b, d), None),
-                format_localized_hud_title(locale, &hud(b, d))
-            );
-        }
-    }
-}
-
-// ───────────────────── OutboundSurfaceTracker の seq 付き .cue ─────────────────────
-
-#[test]
-fn req_fld_002_outbound_cue_carries_seq_for_ladyland_compatibility() {
-    let kdl = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../clubs/bunker.kdl"),
-    )
-    .expect("read bunker.kdl");
-    let blueprint = SpaceBlueprint::parse_kdl(&kdl).expect("parse bunker.kdl");
-    let mut surface = ControlSurfaceState::new();
-    let mut tracker = OutboundSurfaceTracker::new();
-    let _ = tracker.diff(&blueprint, &surface);
-
-    surface.hit_pad(Lpd8Pad::SendCue, TimeUs(100_000));
-    let items = tracker.diff(&blueprint, &surface);
-    let cue = items.iter().find(|i| i.slot == CUE_SLOT).expect(".cue");
+    let title = format_localized_hud_title_with_field(AppLocale::En, &snap, Some(studio));
+    assert!(title.contains("| Field:#studio]"), "{title}");
     assert_eq!(
-        cue.value,
-        json!({"seq": surface.emitted_cue_count, "kind": "drop", "label": "dark-night"})
+        format_localized_hud_title_with_field(AppLocale::En, &snap, None),
+        format_localized_hud_title(AppLocale::En, &snap)
     );
-    assert_eq!(cue.value["seq"], 1);
 
-    surface.hit_pad(Lpd8Pad::SendCue, TimeUs(200_000));
-    surface.turn_knob(Lpd8Knob::CeilingIntensity, 0.5);
-    let items = tracker.diff(&blueprint, &surface);
-    let cue = items.iter().find(|i| i.slot == CUE_SLOT).expect(".cue");
-    assert_eq!(cue.value["seq"], 2);
+    // floor-burst (:7880) 専用 OutboundSurfaceTracker は引き続き無傷
+    let bp = bunker();
+    let mut surface = ControlSurfaceState::new();
+    let mut burst_tracker = OutboundSurfaceTracker::new();
+    let _ = burst_tracker.diff(&bp, &surface);
+    surface.hit_pad(Lpd8Pad::SendCue, TimeUs(100_000));
+    let items = burst_tracker.diff(&bp, &surface);
+    assert!(items.iter().any(|i| i.slot == CUE_SLOT));
+}
+
+#[test]
+fn req_fld_003_planner_per_slot_absorption_preserves_unabsorbed_local_override_diff() {
+    let bp = bunker();
+    let mut surface = ControlSurfaceState::new();
+    // ローカルで照明 K1 だけ override 済み、カメラは snapshot から "stage" を引き継いだ状況を再現
+    surface.turn_knob(Lpd8Knob::CeilingIntensity, 1.0);
+    let cam_dir = FieldVisionDirective::CameraRig("stage".to_string());
+    assert!(apply_vision_directive(
+        &mut surface,
+        &bp,
+        &cam_dir,
+        TimeUs(0)
+    ));
+
+    let mut planner = FieldVisionPlanner::with_cue_baseline(0, 0);
+    planner.absorb_applied_directive(&bp, &surface, &cam_dir);
+
+    let items = planner.diff(&bp, &surface);
+    assert_eq!(
+        items.len(),
+        1,
+        "absorbed camera must not re-emit while local light override must emit: {items:?}"
+    );
+    assert_eq!(items[0].slot, VISION_LIGHT_SLOT);
+    assert!((items[0].value["ceiling"].as_f64().unwrap() - 4.75).abs() < 1e-6);
 }

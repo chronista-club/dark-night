@@ -173,8 +173,8 @@ mod macos_window {
     use night_core::{
         AppLocale, ControlSurfaceState, DnvpPacket, FieldHudStatus, HudSnapshot,
         LiveResonanceSources, Lpd8InputEvent, Lpd8Knob, ResonanceInput, ResonanceSource,
-        SpaceBlueprint, TimeUs, UserPrefs, format_localized_hud_title_with_field,
-        resolve_effective_resonance_with_field,
+        SpaceBlueprint, TimeUs, UserPrefs, apply_vision_directive,
+        format_localized_hud_title_with_field, resolve_effective_resonance_with_field,
     };
     use night_rhi::metal::{MetalBunkerRenderer, MetalWindowSurface};
     use night_script::PatternBank;
@@ -531,6 +531,18 @@ mod macos_window {
                             win.set_title(&self.format_hud_title());
                         }
                         win.request_redraw();
+                    }
+                }
+                LiveAppEvent::Field(FieldUiNotification::VisionDirective(directive)) => {
+                    let local_now = self.now_us();
+                    let surface_playhead = self.burst_bridge.playhead_at(local_now);
+                    if apply_vision_directive(
+                        &mut self.surface_state,
+                        &self.blueprint,
+                        &directive,
+                        surface_playhead,
+                    ) {
+                        self.sync_bridges_and_hud();
                     }
                 }
             }

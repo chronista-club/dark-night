@@ -1,14 +1,16 @@
-//! ローカル常駐 `club-field` へ `FieldSlave` として入場する双方向共鳴ブリッジ。
+//! ローカル常駐 `club-field` へ `FieldSlave` として入場する統一 SSOT 双方向共鳴ブリッジ。
 //!
-//! - 受信: Ladyland が Set する `ladyland.tracks` / `.pulse` / `.energy` / `.cue` を
+//! - Sound 受信: `Ladyland` が Set する 4 パートステム `sound.{guitar,bass,drums,kbd}` / `.pulse` / `.cue` を
 //!   [`FieldResonanceBuffer`] へ流し込み、`sample_resonance(local_now_us)` で読む。
-//! - 送出: [`OutboundSurfaceTracker`] の差分（`camera` / `ceiling` / `floor` / `.cue`）を
-//!   compact JSON のまま `set_bytes` する。
+//! - Vision 双方向: [`FieldVisionPlanner`] の差分（`vision.camera` / `vision.light` / `.cue`）を
+//!   compact JSON のまま `set_bytes` し、自身の確定 `rev` 以外の外部 `vision.*` 更新は
+//!   [`FieldUiNotification::VisionDirective`] としてアプリ側へ通知して追従させる。
 //! - 未起動・切断時はエラーを連打せず 5 秒間隔で静かに再試行する。
 //!
-//! Action: `mem_1Ci8fp9GP8m7ArbhDKgPJd`（Epic: `mem_1Ci8fi2Qxccmv5pxCt61hn`）
+//! Action: `mem_1CiCXmYmkiPEX9Fz33J2Vw`（SSOT 直行: `mem_1CiBoJfWAz2HpqqSsT4zsL`）
 //! Spec: `docs/spec/11-club-field-resonance.md` / Design: `docs/design/11-club-field-resonance.md`
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,8 +19,9 @@ use std::time::{Duration, Instant};
 use club_field::client::FieldSlave;
 use club_field::core::FieldKey;
 use night_core::{
-    ClubFieldTarget, ControlSurfaceState, FieldResonanceBuffer, OutboundFeedItem,
-    OutboundSurfaceTracker, ResonanceInput, SpaceBlueprint, TimeUs,
+    ClubFieldTarget, ControlSurfaceState, FieldResonanceBuffer, FieldVisionDirective,
+    FieldVisionPlanner, Lpd8Knob, OutboundFeedItem, ResonanceInput, SpaceBlueprint, TimeUs,
+    VISION_CAMERA_SLOT, VISION_LIGHT_SLOT, apply_vision_directive, parse_vision_directive,
 };
 use tokio::sync::watch;
 
@@ -103,11 +106,12 @@ pub fn resolve_field_config(
 
 // ───────────────────────── ハンドル ─────────────────────────
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum FieldUiNotification {
     Connected,
     Disconnected,
     SignalTick,
+    VisionDirective(FieldVisionDirective),
 }
 
 pub struct FieldBridgeHandle {
@@ -138,7 +142,7 @@ impl FieldBridgeHandle {
         self.connected.load(Ordering::Acquire)
     }
 
-    /// 接続中の Field に音楽信号（`.energy` / `.pulse` / `ladyland.tracks` / ライブ `.cue`）があるか。
+    /// 接続中の Field に音楽信号（`sound.{guitar,bass,drums,kbd}` / `.pulse` / ライブ `.cue`）があるか。
     pub fn has_musical_signal(&self) -> bool {
         self.shared_buffer
             .lock()
@@ -266,10 +270,24 @@ struct FieldSession {
     notify: Arc<dyn Fn(FieldUiNotification) + Send + Sync>,
 }
 
-/// 1 セッションの終わり方
 enum SessionEnd {
     Shutdown,
     Broken,
+}
+
+fn has_local_light_override(surface: &ControlSurfaceState) -> bool {
+    surface.blackout
+        || [
+            Lpd8Knob::CeilingIntensity,
+            Lpd8Knob::GridDensity,
+            Lpd8Knob::AccentMix,
+            Lpd8Knob::FloorReflection,
+        ]
+        .into_iter()
+        .any(|k| {
+            let ch = &surface.knobs[k as usize];
+            ch.overridden || ch.story_value.is_some()
+        })
 }
 
 impl FieldSession {
@@ -290,7 +308,6 @@ impl FieldSession {
             let mut slave = match joined {
                 Ok(slave) => slave,
                 Err(err) => {
-                    // 未起動の fieldd にエラーを連打しない（初回だけ静かに知らせる）
                     if !reported_unreachable {
                         reported_unreachable = true;
                         eprintln!(
@@ -340,27 +357,68 @@ impl FieldSession {
         surface_rx: &mut watch::Receiver<ControlSurfaceState>,
         shutdown_rx: &mut watch::Receiver<bool>,
     ) -> SessionEnd {
+        let now_us = elapsed_time_us(self.boot_instant);
         let mut buf = FieldResonanceBuffer::new();
         let snapshot = slave.snapshot();
+
+        let mut vision_revs: BTreeMap<String, u64> = BTreeMap::new();
+        let mut own_vision_revs: BTreeMap<String, BTreeSet<u64>> = BTreeMap::new();
+        let mut snapshot_directives: Vec<FieldVisionDirective> = Vec::new();
+
+        let mut projected_surface = surface_rx.borrow_and_update().clone();
+        for (slot, state) in &snapshot.slots {
+            if slot == VISION_CAMERA_SLOT || slot == VISION_LIGHT_SLOT {
+                vision_revs.insert(slot.clone(), state.rev);
+                let local_overridden = if slot == VISION_CAMERA_SLOT {
+                    projected_surface.active_camera_index != 0
+                } else {
+                    has_local_light_override(&projected_surface)
+                };
+                if !local_overridden && let Some(dir) = parse_vision_directive(slot, &state.payload)
+                {
+                    let _ = apply_vision_directive(
+                        &mut projected_surface,
+                        &self.blueprint,
+                        &dir,
+                        now_us,
+                    );
+                    snapshot_directives.push(dir);
+                }
+            }
+        }
+
         buf.apply_snapshot_slots(
             snapshot
                 .slots
                 .into_iter()
                 .map(|(slot, state)| (slot, state.rev, state.payload.to_vec())),
-            elapsed_time_us(self.boot_instant),
+            now_us,
         );
+        let initial_cue_floor = buf.last_cue_seq().unwrap_or(0);
         if let Ok(mut guard) = self.shared_buffer.lock() {
             *guard = Some(buf);
         }
+
         self.connected.store(true, Ordering::Release);
         (self.notify)(FieldUiNotification::Connected);
 
-        // 接続前に押された SendCue は送らない（emitted_cue_count をベースラインにする）
-        let initial_surface = surface_rx.borrow_and_update().clone();
-        let mut tracker =
-            OutboundSurfaceTracker::with_cue_baseline(initial_surface.emitted_cue_count);
-        let init_items = tracker.diff(&self.blueprint, &initial_surface);
-        if !send_outbound_items(slave, init_items, shutdown_rx).await {
+        let mut planner = FieldVisionPlanner::with_cue_baseline(
+            projected_surface.emitted_cue_count,
+            initial_cue_floor,
+        );
+        if !snapshot_directives.is_empty() {
+            // Snapshot から実際に引き継いだ slot のみを個別に吸収し、再 Set を抑止しつつ
+            // ローカル override 側や未設定側の slot は直後の init_items で確実に Set する
+            for dir in &snapshot_directives {
+                planner.absorb_applied_directive(&self.blueprint, &projected_surface, dir);
+            }
+            for dir in snapshot_directives {
+                (self.notify)(FieldUiNotification::VisionDirective(dir));
+            }
+        }
+
+        let init_items = planner.diff(&self.blueprint, &projected_surface);
+        if !send_outbound_items(slave, init_items, &mut own_vision_revs, shutdown_rx).await {
             return self.end_reason(shutdown_rx);
         }
 
@@ -375,22 +433,69 @@ impl FieldSession {
                         return SessionEnd::Broken;
                     };
                     let now_us = elapsed_time_us(self.boot_instant);
-                    let mut applied = false;
-                    if let Ok(mut guard) = self.shared_buffer.lock()
-                        && let Some(buf) = guard.as_mut()
-                    {
-                        for u in &updates {
-                            applied |= buf.apply_slot_update(&u.slot, u.rev, u.as_bytes(), now_us);
+                    let mut sound_applied = false;
+                    let mut observed_seq: Option<u64> = None;
+                    let mut pending_vision: Vec<FieldVisionDirective> = Vec::new();
+
+                    for u in &updates {
+                        if u.slot == VISION_CAMERA_SLOT || u.slot == VISION_LIGHT_SLOT {
+                            if vision_revs.get(&u.slot).is_some_and(|&cur| u.rev <= cur) {
+                                continue;
+                            }
+                            vision_revs.insert(u.slot.clone(), u.rev);
+                            let is_own = own_vision_revs
+                                .get_mut(&u.slot)
+                                .is_some_and(|set| {
+                                    let hit = set.remove(&u.rev);
+                                    set.retain(|&r| r > u.rev);
+                                    hit
+                                });
+                            if is_own {
+                                continue;
+                            }
+                            if let Some(dir) = parse_vision_directive(&u.slot, u.as_bytes()) {
+                                pending_vision.push(dir);
+                            }
+                        } else if let Ok(mut guard) = self.shared_buffer.lock()
+                            && let Some(buf) = guard.as_mut()
+                        {
+                            sound_applied |= buf.apply_slot_update(&u.slot, u.rev, u.as_bytes(), now_us);
+                            observed_seq = buf.last_cue_seq();
                         }
                     }
-                    if applied {
+
+                    if let Some(seq) = observed_seq {
+                        planner.observe_cue_seq(seq);
+                    }
+                    if !pending_vision.is_empty() {
+                        let mut projected = surface_rx.borrow().clone();
+                        for dir in &pending_vision {
+                            let _ = apply_vision_directive(
+                                &mut projected,
+                                &self.blueprint,
+                                dir,
+                                now_us,
+                            );
+                            planner.absorb_applied_directive(&self.blueprint, &projected, dir);
+                        }
+                        for dir in pending_vision {
+                            (self.notify)(FieldUiNotification::VisionDirective(dir));
+                        }
+                    }
+                    if sound_applied {
                         (self.notify)(FieldUiNotification::SignalTick);
                     }
                 }
                 Ok(()) = surface_rx.changed() => {
                     let latest = surface_rx.borrow_and_update().clone();
-                    let items = tracker.diff(&self.blueprint, &latest);
-                    if !send_outbound_items(slave, items, shutdown_rx).await {
+                    if let Ok(guard) = self.shared_buffer.lock()
+                        && let Some(buf) = guard.as_ref()
+                        && let Some(seq) = buf.last_cue_seq()
+                    {
+                        planner.observe_cue_seq(seq);
+                    }
+                    let items = planner.diff(&self.blueprint, &latest);
+                    if !send_outbound_items(slave, items, &mut own_vision_revs, shutdown_rx).await {
                         return self.end_reason(shutdown_rx);
                     }
                 }
@@ -407,10 +512,11 @@ impl FieldSession {
     }
 }
 
-/// 差分を compact JSON で `set_bytes` する。連続ノブを含むときは 33ms コアレス待機。
+/// 差分を compact JSON で `set_bytes` し、確定した `vision.*` の `rev` を `own_vision_revs` に記録する。
 async fn send_outbound_items(
     slave: &FieldSlave,
     items: Vec<OutboundFeedItem>,
+    own_vision_revs: &mut BTreeMap<String, BTreeSet<u64>>,
     shutdown_rx: &mut watch::Receiver<bool>,
 ) -> bool {
     let mut had_coalesced = false;
@@ -427,7 +533,14 @@ async fn send_outbound_items(
             _ = shutdown_rx.changed() => None,
         };
         match res {
-            Some(Ok(_)) => {}
+            Some(Ok(confirmed)) => {
+                if item.slot == VISION_CAMERA_SLOT || item.slot == VISION_LIGHT_SLOT {
+                    own_vision_revs
+                        .entry(item.slot)
+                        .or_default()
+                        .insert(confirmed.rev);
+                }
+            }
             Some(Err(_)) | None => return false,
         }
     }
