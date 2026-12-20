@@ -1,0 +1,404 @@
+// Action: mem_1CiDbnCiW33pxJQW5eHnut
+// Spec: docs/spec/12-shin-main-window-and-stages.md
+// シン・Main Window のアプリ状態管理 (静止起動・club-field Principal 双方向同期・LPD8 / Vision Pro 連携)
+
+import AppKit
+import Darwin
+import Foundation
+import LnxClient
+import SwiftUI
+
+@MainActor
+public final class DarkNightAppState: ObservableObject {
+    @Published public var shell = StageShellState()
+    @Published public var language: AppLanguage {
+        didSet {
+            UserDefaults.standard.set(language.rawValue, forKey: "darknight.language")
+        }
+    }
+    @Published public var selectedComposeNode: ComposeNodeID = .ceilingGrid
+
+    @Published public private(set) var knobValues: [Double] = Array(repeating: 0.5, count: 8)
+    @Published public private(set) var knobOverridden: [Bool] = Array(repeating: false, count: 8)
+    @Published public private(set) var activeCameraIndex: Int = 0
+    @Published public private(set) var activeCameraRig: String = "wide"
+    @Published public private(set) var activePatternIndex: Int = 0
+    @Published public private(set) var activePatternTitle: String = "01_bunker_breathe"
+    @Published public private(set) var isBlackout: Bool = false
+    @Published public private(set) var hasLightingOverride: Bool = false
+    @Published public private(set) var isStoryPlaying: Bool = false
+    @Published public private(set) var isDemoEnabled: Bool = false
+    @Published public private(set) var padLEDColors: [Color] = Array(repeating: .gray, count: 8)
+
+    @Published public var visionProStreamingEnabled: Bool = false {
+        didSet {
+            appendLog("vision-pro: DNVP UDP stream \(visionProStreamingEnabled ? "ON (\(visionProTargetHost):\(visionProTargetPort))" : "OFF")")
+        }
+    }
+    @Published public var visionProTargetHost: String = "127.0.0.1"
+    @Published public var visionProTargetPort: UInt16 = 7889
+    @Published public private(set) var lastCapturedStillURL: URL?
+    @Published public private(set) var logs: [String] = []
+
+    public let engine = NightEngineBridge()
+    public let fieldLink: DarkNightFieldLink
+    public let lnxLink = DarkNightLnxLink()
+    public lazy var metalRenderer: BunkerMetalRenderer? = BunkerMetalRenderer()
+
+    private let bootDate = Date()
+    private var cameraManuallySelected = false
+    private var dnvpSeq: UInt64 = 0
+    private var flashSeq: UInt8 = 0
+    private var udpSocketFD: Int32 = -1
+
+    public init(fieldConfig: ClubFieldConfig = ClubFieldConfig.resolve()) {
+        if let savedLang = UserDefaults.standard.string(forKey: "darknight.language"),
+           let parsed = AppLanguage(rawValue: savedLang)
+        {
+            self.language = parsed
+        } else {
+            self.language = .en
+        }
+        self.fieldLink = DarkNightFieldLink(config: fieldConfig)
+
+        // CLI で明示指定された場合のみ --demo / --autoplay / --play を反映（通常起動は完全静止）
+        let args = CommandLine.arguments
+        if args.contains("--demo") {
+            engine.setDemoEnabled(true)
+        }
+        if args.contains("--autoplay") {
+            engine.setStoryPlaying(true, nowSec: 0)
+        }
+        if args.contains("--play") {
+            shell.selectStage(.play, openLeftPeek: false)
+        }
+
+        syncPublishedEngineState()
+        wireFieldLinkCallbacks()
+        wireLnxCallbacks()
+    }
+
+    deinit {
+        if udpSocketFD >= 0 {
+            close(udpSocketFD)
+        }
+    }
+
+    public func start() {
+        appendLog("boot: DarkNight ready in static Compose standby (target \(fieldLink.config.target.canonical))")
+        fieldLink.start()
+        lnxLink.start()
+    }
+
+    public func elapsedSec() -> Double {
+        Date().timeIntervalSince(bootDate)
+    }
+
+    public var edrMaxHeadroom: Double {
+        Double(NSScreen.main?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1.0)
+    }
+
+    // MARK: - Lnx Callbacks
+
+    private func wireLnxCallbacks() {
+        lnxLink.onLog = { [weak self] msg in
+            self?.appendLog(msg)
+        }
+        lnxLink.onKnobInput = { [weak self] knob1Based, norm in
+            self?.setKnob(knob1Based, value: norm)
+        }
+        lnxLink.onPadHit = { [weak self] pad0Based in
+            guard let self else { return }
+            switch pad0Based {
+            case 0...3: self.selectCameraIndex(pad0Based)
+            case 4: self.toggleBlackout()
+            case 5: self.triggerFlash()
+            case 6: self.sendCue("drop")
+            case 7: self.releaseOverrides()
+            default: break
+            }
+        }
+    }
+
+    // MARK: - Field Callbacks
+
+    private func wireFieldLinkCallbacks() {
+        fieldLink.onLog = { [weak self] msg in
+            self?.appendLog(msg)
+        }
+        fieldLink.currentVisionStateProvider = { [weak self] in
+            guard let self else {
+                return (
+                    VisionOutboundState(
+                        cameraRig: "wide",
+                        ceiling: 3.625,
+                        floor: 0.64,
+                        density: 1.0,
+                        accentMix: 0.35,
+                        blackout: false,
+                        released: true
+                    ),
+                    false,
+                    false
+                )
+            }
+            return (
+                self.engine.outboundVisionState(),
+                self.cameraManuallySelected,
+                self.engine.hasLightingOverride
+            )
+        }
+        fieldLink.onSoundOrPulseChanged = { [weak self] snapshot in
+            guard let self else { return }
+            self.engine.setFieldResonance(
+                snapshot: snapshot,
+                connected: self.fieldLink.connected,
+                nowSec: self.elapsedSec()
+            )
+            self.objectWillChange.send()
+        }
+        fieldLink.onExternalCue = { [weak self] cue in
+            guard let self else { return }
+            self.engine.triggerFieldCue(kind: cue.kind, nowSec: self.elapsedSec())
+            self.appendLog("field: received Cue #\(cue.seq) '\(cue.kind)' from \(cue.label ?? "peer")")
+            self.objectWillChange.send()
+        }
+        fieldLink.onExternalCameraDirective = { [weak self] rig in
+            guard let self else { return }
+            if self.engine.setCameraRig(rig) {
+                self.syncPublishedEngineState()
+                self.appendLog("field: followed external vision.camera -> '\(rig)'")
+            }
+        }
+        fieldLink.onExternalLightDirective = { [weak self] light in
+            guard let self else {
+                return VisionOutboundState(
+                    cameraRig: "wide",
+                    ceiling: 3.625,
+                    floor: 0.64,
+                    density: 1.0,
+                    accentMix: 0.35,
+                    blackout: false,
+                    released: true
+                )
+            }
+            _ = self.engine.applyVisionLight(light, nowSec: self.elapsedSec())
+            self.syncPublishedEngineState()
+            self.appendLog("field: followed external vision.light (blackout=\(light.blackout), released=\(light.released))")
+            return self.engine.outboundVisionState()
+        }
+    }
+
+    // MARK: - Spatial Instrument Controls
+
+    public func setKnob(_ index1Based: Int, value: Double) {
+        let clamped = min(max(value, 0.0), 1.0)
+        engine.setKnob(index1Based, normalized: clamped)
+        syncPublishedEngineState()
+        fieldLink.publishVisionStateChanged()
+    }
+
+    public func selectCameraIndex(_ index: Int) {
+        cameraManuallySelected = true
+        engine.setActiveCameraIndex(index)
+        syncPublishedEngineState()
+        fieldLink.publishVisionStateChanged()
+    }
+
+    public func selectCameraRig(_ rig: String) {
+        cameraManuallySelected = true
+        if engine.setCameraRig(rig) {
+            syncPublishedEngineState()
+            fieldLink.publishVisionStateChanged()
+        }
+    }
+
+    public func cycleNextCamera() {
+        let next = (activeCameraIndex + 1) % max(engine.cameraCount, 1)
+        selectCameraIndex(next)
+    }
+
+    public func selectPattern(_ index: Int?) {
+        engine.selectPattern(index)
+        syncPublishedEngineState()
+    }
+
+    public func stepPattern(delta: Int) {
+        let count = engine.patternCount
+        guard count > 0 else { return }
+        let cur = activePatternIndex < 0 ? 0 : activePatternIndex
+        let next = (cur + delta + count) % count
+        selectPattern(next)
+    }
+
+    public func toggleBlackout() {
+        engine.setBlackout(!engine.isBlackout)
+        syncPublishedEngineState()
+        fieldLink.publishVisionStateChanged()
+    }
+
+    public func triggerFlash() {
+        flashSeq &+= 1
+        engine.triggerFlash(nowSec: elapsedSec())
+        syncPublishedEngineState()
+    }
+
+    public func releaseOverrides() {
+        engine.releaseOverrides(nowSec: elapsedSec())
+        syncPublishedEngineState()
+        fieldLink.publishVisionStateChanged()
+    }
+
+    public func sendCue(_ kind: String) {
+        engine.triggerFieldCue(kind: kind, nowSec: elapsedSec())
+        fieldLink.sendCue(kind)
+    }
+
+    public func toggleDemo() {
+        engine.setDemoEnabled(!engine.isDemoEnabled)
+        syncPublishedEngineState()
+        appendLog("demo: standalone 124 BPM test pulse \(isDemoEnabled ? "ON" : "OFF")")
+    }
+
+    public func toggleStory() {
+        engine.setStoryPlaying(!engine.isStoryPlaying, nowSec: elapsedSec())
+        syncPublishedEngineState()
+        appendLog("story: showcase_32s \(isStoryPlaying ? "playing" : "paused")")
+    }
+
+    public func rewindStory() {
+        engine.rewindStory(nowSec: elapsedSec())
+        syncPublishedEngineState()
+        appendLog("story: rewound to 0.0s")
+    }
+
+    public func captureStillPNG() {
+        guard let renderer = metalRenderer else {
+            appendLog("produce: Metal renderer unavailable")
+            return
+        }
+        let now = elapsedSec()
+        engine.setFieldResonance(snapshot: fieldLink.ssot, connected: fieldLink.connected, nowSec: now)
+        engine.advanceFrame(nowSec: now)
+        guard let buffers = engine.fillCameraBuffers(aspect: 16.0 / 9.0) else { return }
+
+        let baseDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        let stamp = formatter.string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let outURL = baseDir
+            .appendingPathComponent("DarkNight/Captures", isDirectory: true)
+            .appendingPathComponent("darknight-\(stamp).png")
+
+        do {
+            try renderer.capturePNG(to: outURL, width: 1920, height: 1080, buffers: buffers)
+            lastCapturedStillURL = outURL
+            appendLog("produce: saved 1920x1080 PNG -> \(outURL.path)")
+        } catch {
+            appendLog("produce: PNG capture error (\(error.localizedDescription))")
+        }
+    }
+
+    public func stepAndSampleBuffers(aspect: Float) -> CameraGpuBuffers? {
+        let now = elapsedSec()
+        engine.setFieldResonance(snapshot: fieldLink.ssot, connected: fieldLink.connected, nowSec: now)
+        engine.advanceFrame(nowSec: now)
+        syncPublishedEngineState()
+        if visionProStreamingEnabled {
+            emitDNVP()
+        }
+        return engine.fillCameraBuffers(aspect: aspect)
+    }
+
+    public func makeComposeFlowInput() -> ComposeFlowInput {
+        ComposeFlowInput(
+            ceilingPct: Int((knobValues[0] * 100.0).rounded()),
+            densityPct: Int((knobValues[1] * 100.0).rounded()),
+            accentPct: Int((knobValues[2] * 100.0).rounded()),
+            floorPct: Int((knobValues[3] * 100.0).rounded()),
+            patternTitle: activePatternTitle,
+            cameraRig: activeCameraRig,
+            blackout: isBlackout,
+            released: !hasLightingOverride,
+            fieldTarget: fieldLink.config.target.canonical,
+            fieldScope: fieldLink.config.target.scope,
+            fieldConnected: fieldLink.connected,
+            ssot: fieldLink.ssot,
+            selectedNode: selectedComposeNode
+        )
+    }
+
+    private func syncPublishedEngineState() {
+        var nextVals = [Double](repeating: 0, count: 8)
+        var nextOver = [Bool](repeating: false, count: 8)
+        for i in 0..<8 {
+            nextVals[i] = engine.effectiveKnob(i + 1)
+            nextOver[i] = engine.isKnobOverridden(i + 1)
+        }
+        if knobValues != nextVals { knobValues = nextVals }
+        if knobOverridden != nextOver { knobOverridden = nextOver }
+
+        let camIdx = engine.activeCameraIndex
+        let camRig = engine.activeCameraRig
+        if activeCameraIndex != camIdx { activeCameraIndex = camIdx }
+        if activeCameraRig != camRig { activeCameraRig = camRig }
+
+        let patIdx = engine.activePatternIndex
+        let patTitle = engine.activePatternTitle
+        if activePatternIndex != patIdx { activePatternIndex = patIdx }
+        if activePatternTitle != patTitle { activePatternTitle = patTitle }
+
+        let bo = engine.isBlackout
+        if isBlackout != bo { isBlackout = bo }
+        let lo = engine.hasLightingOverride
+        if hasLightingOverride != lo { hasLightingOverride = lo }
+        let sp = engine.isStoryPlaying
+        if isStoryPlaying != sp { isStoryPlaying = sp }
+        let dm = engine.isDemoEnabled
+        if isDemoEnabled != dm { isDemoEnabled = dm }
+
+        let ledBytes = engine.padLEDBytes()
+        var colors: [Color] = []
+        colors.reserveCapacity(8)
+        for p in 0..<8 {
+            let r = Double(ledBytes[p * 3]) / 255.0
+            let g = Double(ledBytes[p * 3 + 1]) / 255.0
+            let b = Double(ledBytes[p * 3 + 2]) / 255.0
+            colors.append(Color(red: r, green: g, blue: b))
+        }
+        padLEDColors = colors
+    }
+
+    private func emitDNVP() {
+        dnvpSeq &+= 1
+        guard let packet = engine.encodeDNVP(seq: dnvpSeq, flashSeq: flashSeq) else { return }
+        if udpSocketFD < 0 {
+            udpSocketFD = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        }
+        guard udpSocketFD >= 0 else { return }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = visionProTargetPort.bigEndian
+        _ = visionProTargetHost.withCString { inet_pton(AF_INET, $0, &addr.sin_addr) }
+        packet.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            withUnsafePointer(to: &addr) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                    _ = sendto(udpSocketFD, base, packet.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+        }
+    }
+
+    public func appendLog(_ line: String) {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm:ss"
+        let entry = "[\(df.string(from: Date()))] \(line)"
+        logs.append(entry)
+        if logs.count > 200 {
+            logs.removeFirst(logs.count - 200)
+        }
+    }
+}
