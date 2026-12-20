@@ -1,5 +1,7 @@
 /target
 /.build
+/macos/.build
+/macos/.swiftpm
 /dist
 /recordings
 *.mp4

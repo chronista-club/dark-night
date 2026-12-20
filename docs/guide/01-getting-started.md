@@ -1,8 +1,8 @@
 # 01. Getting Started — DarkNight 起動・ライブ試奏・検証ガイド
 
 > **Status**: Active
-> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 02 (`docs/spec/02-bunker-metal-renderer.md`), spec 03 (`docs/spec/03-lnx-lpd8-bridge.md`), spec 04 (`docs/spec/04-floor-burst-resonance.md`), spec 05 (`docs/spec/05-luau-script-patterns.md`), spec 06 (`docs/spec/06-story-and-capture.md`), spec 07 (`docs/spec/07-shader-fx-and-video-export.md`), spec 10 (`docs/spec/10-standalone-demo-and-i18n.md`), spec 11 (`docs/spec/11-club-field-resonance.md`)
-> **対象**: `Cargo.toml`, `clubs/bunker.kdl`, `shaders/`, `crates/dark-night`
+> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 02 (`docs/spec/02-bunker-metal-renderer.md`), spec 03 (`docs/spec/03-lnx-lpd8-bridge.md`), spec 04 (`docs/spec/04-floor-burst-resonance.md`), spec 05 (`docs/spec/05-luau-script-patterns.md`), spec 06 (`docs/spec/06-story-and-capture.md`), spec 07 (`docs/spec/07-shader-fx-and-video-export.md`), spec 10 (`docs/spec/10-standalone-demo-and-i18n.md`), spec 11 (`docs/spec/11-club-field-resonance.md`), spec 12 (`docs/spec/12-shin-main-window-and-stages.md`)
+> **対象**: `Cargo.toml`, `clubs/bunker.kdl`, `shaders/`, `crates/dark-night`, `macos/`
 
 ## Overview
 
@@ -19,7 +19,25 @@
 
 ## Usage
 
-### 1. macOS ライブ試奏ウィンドウの起動（EDR HDR + `lnx` LPD8 mk2 + `floor-burst` 共鳴）
+### 0. `DarkNight.app`（macOS シン・Main Window / `SwiftUI + CreoUI`）のビルド・起動
+
+```bash
+# ./dist/DarkNight.app をビルドし /Applications/DarkNight.app へ配置
+./scripts/build-app.sh --install
+
+# 起動中プロセスがあれば入れ替えて起動
+./scripts/build-app.sh --reinstall
+
+# Swift パッケージ単体テスト
+swift test --package-path macos
+```
+
+- **静止起動と 5 動詞ステージ（`Compose / Play / Mix / Edit / Produce`）**:
+  - `DarkNight.app` を開くと、**1stView = `Compose`** が **静止状態**（Story 自動再生 OFF・`Demo:124BPM` OFF）で立ち上がる。
+  - Principal 接続として常駐 `club-field`（既定 `[::1]:7879` / `#studio`）へ `ConnectedSlave` 入場し、Center 中央の **構図 X 直交 Node Flow キャンバス**（`Ceiling Grid` / `Floor & Fog` / `Pattern` / `Camera Rig` ──▶ `vision.{light,camera}` ──▶ `◈ FIELD #studio` ◀── `Ladyland` の `sound.*` 4 ステム）でリアルタイムに SSOT 状態を確認・操作できる。
+  - 左 `CURail` から **`Play`**（生 Metal EDR フルステージ即興演奏・破壊的編集ロック ON）、**`Mix`**（8ch 調光フェーダー卓）、**`Edit`**（Luau パターン＆Story 試運転＋`Demo:124BPM` テスト信号トグル）、**`Produce`**（1080p PNG スチル撮影・EDR ヘッドルーム監査・Apple Vision Pro `DNVP` 送出）を切り替えられる。
+
+### 1. Rust CLI ライブ試奏ウィンドウ・ヘッドレス書き出し（`crates/dark-night`）
 
 ```bash
 # 既定（clubs/bunker.kdl + lnx 自動接続 + floor-burst 127.0.0.1:7880 自動接続）
@@ -46,7 +64,7 @@ cargo run --release -p dark-night -- --demo --lang en
 cargo run --release -p dark-night -- --no-demo --lang ja
 ```
 
-- **単体起動デモ共鳴（`124 BPM`）＆ `.app` ショーケース自動再生**: 物理 MIDI コントローラや `floor-burst` が未接続でも、既定で内蔵 `124 BPM` デモ共鳴（`Demo:124BPM` / `デモ:124BPM`）が働き、起動直後からバンカー空間が呼吸する。`DarkNight.app` バンドルを Finder / TestFlight から起動した場合は `stories/showcase_32s.kdl` も自動再生される。`floor-burst` が繋がった瞬間、自動的に実ストリーム（`FloorBurst:LIVE`）へ優先移行する。
+- **Rust CLI 単体ウィンドウのデモ共鳴（`124 BPM`）＆明示 Story 自動再生**: `cargo run -p dark-night` の開発用 CLI ウィンドウでは、外部共鳴が未接続のとき `preferences.kdl` の設定に応じて内蔵 `124 BPM` デモ共鳴（`Demo:124BPM` / `デモ:124BPM`）を利用でき、`--autoplay` を指定した場合のみ Story が起動時から再生される（`DarkNight.app` バンドルは §0 の通り静止状態の `Compose` で起動する）。`floor-burst` や `club-field` の音楽信号が届いた瞬間、自動的にライブ共鳴へ優先移行する。
 - **3言語ライブ切替（`English` [Default: `en`] / `日本語` [`ja`] / `Deutsch` [`de`]）**: 初回起動時の既定言語は常に英語（`en`）であり、`L` キーを押すたびに再起動なしで `en -> ja -> de -> en` と HUD 表記が切り替わる。選択した言語とデモ設定は `~/Library/Application Support/DarkNight/preferences.kdl` に自動保存される。
 
 - **Luau パターン再生 ＆ 無停止ホットリロード**: `patterns/*.luau` をエディタや AI エージェントで書き換えて保存すると、`DarkNight` を再ビルドせずに即座に天井 112 枚マトリクスの動き・床面反射・モノリス挙動・LPD8 パッド色が切り替わる（`Tab` / `Shift+Tab` で再生パターンを切り替え可能）。

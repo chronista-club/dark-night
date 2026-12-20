@@ -111,9 +111,14 @@ SHORT_VERSION="${CARGO_VERSION:-0.1.0}"
 BUILD_VERSION="$(git rev-list --count HEAD)"
 BUILD_COMMIT="$(git rev-parse --short HEAD)"
 
-echo "==> [1/5] Rust release ビルド (dark-night v${SHORT_VERSION}, build ${BUILD_VERSION}.${BUILD_COMMIT})"
-CARGO_TARGET_DIR="${TARGET_DIR}" cargo build --release -p dark-night
-BINARY="${TARGET_DIR}/release/dark-night"
+echo "==> [1/5] Rust コア (night-ffi + dark-night CLI) & SwiftUI (CreoUI) release ビルド (v${SHORT_VERSION}, build ${BUILD_VERSION}.${BUILD_COMMIT})"
+MACOSX_DEPLOYMENT_TARGET=15.0 CARGO_TARGET_DIR="${TARGET_DIR}" cargo build --release -p night-ffi -p dark-night
+CLI_BINARY="${TARGET_DIR}/release/dark-night"
+test -x "${CLI_BINARY}" || { echo "CLI バイナリが見つかりません: ${CLI_BINARY}" >&2; exit 1; }
+test -f "${TARGET_DIR}/release/libnight_ffi.a" || { echo "libnight_ffi.a が見つかりません: ${TARGET_DIR}/release/libnight_ffi.a" >&2; exit 1; }
+
+MACOSX_DEPLOYMENT_TARGET=15.0 swift build -c release --package-path "${REPO_ROOT}/macos"
+BINARY="${REPO_ROOT}/macos/.build/release/DarkNightMac"
 test -x "${BINARY}" || { echo "バイナリが見つかりません: ${BINARY}" >&2; exit 1; }
 
 echo "==> [2/5] Khronos Slang シェーダを事前 MSL コンパイル（App Sandbox 内での外部 slangc 依存を排除）"
@@ -126,6 +131,8 @@ mkdir -p "${CONTENTS}/MacOS" "${CONTENTS}/Resources/shaders"
 echo "==> [3/5] 同梱アセット（clubs / patterns / stories）と実行バイナリを配置"
 cp "${BINARY}" "${CONTENTS}/MacOS/dark-night"
 chmod +x "${CONTENTS}/MacOS/dark-night"
+cp "${CLI_BINARY}" "${CONTENTS}/MacOS/dark-night-cli"
+chmod +x "${CONTENTS}/MacOS/dark-night-cli"
 cp -R "${REPO_ROOT}/clubs" "${CONTENTS}/Resources/clubs"
 cp -R "${REPO_ROOT}/patterns" "${CONTENTS}/Resources/patterns"
 mkdir -p "${CONTENTS}/Resources/stories"
@@ -182,6 +189,9 @@ if [ "$MAS" = "1" ]; then
     echo "    Mac App Store 署名 (+ App Sandbox + MAS Entitlements): ${MAS_APP_IDENTITY}"
     codesign --force --options runtime --timestamp \
         --entitlements "${MAS_ENTITLEMENTS}" \
+        --sign "${MAS_APP_IDENTITY}" "${CONTENTS}/MacOS/dark-night-cli"
+    codesign --force --options runtime --timestamp \
+        --entitlements "${MAS_ENTITLEMENTS}" \
         --sign "${MAS_APP_IDENTITY}" "${CONTENTS}/MacOS/dark-night"
     codesign --force --options runtime --timestamp \
         --entitlements "${MAS_ENTITLEMENTS}" \
@@ -199,12 +209,15 @@ else
     if [ -n "${DEV_ID}" ] && [ "${DEV_ID}" != "-" ]; then
         echo "    Developer ID + Hardened Runtime: ${DEV_ID}"
         codesign --force --options runtime --timestamp "${ENT_ARGS[@]}" \
+            --sign "${DEV_ID}" "${CONTENTS}/MacOS/dark-night-cli"
+        codesign --force --options runtime --timestamp "${ENT_ARGS[@]}" \
             --sign "${DEV_ID}" "${CONTENTS}/MacOS/dark-night"
         codesign --force --options runtime --timestamp "${ENT_ARGS[@]}" \
             --sign "${DEV_ID}" "${APP}"
         codesign --verify --deep --strict --verbose=1 "${APP}" 2>&1 | sed 's/^/    /'
     else
         echo "    ad-hoc 署名"
+        codesign --force "${ENT_ARGS[@]}" --sign - "${CONTENTS}/MacOS/dark-night-cli"
         codesign --force "${ENT_ARGS[@]}" --sign - "${CONTENTS}/MacOS/dark-night"
         codesign --force "${ENT_ARGS[@]}" --sign - "${APP}"
         codesign --verify --deep --strict "${APP}"

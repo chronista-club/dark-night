@@ -4,9 +4,10 @@
 use std::slice;
 
 use night_core::{
-    BunkerGpuUniforms, BunkerRigGpuBuffer, ControlSurfaceState, DnvpPacket, EyeViewPose, Lpd8Knob,
-    Lpd8Pad, RIG_GPU_BUFFER_BYTES, ResonanceInput, SpaceBlueprint, StoryPlayer, StorySpec, TimeUs,
-    resolve_effective_resonance,
+    BunkerGpuUniforms, BunkerRigGpuBuffer, ControlSurfaceState, DNVP_PACKET_BYTES, DnvpPacket,
+    EyeViewPose, FieldLightDirective, FieldVisionDirective, Lpd8Knob, Lpd8Pad,
+    RIG_GPU_BUFFER_BYTES, ResonanceInput, SceneRigState, SpaceBlueprint, StoryPlayer, StorySpec,
+    TimeUs, apply_vision_directive, resolve_effective_resonance,
 };
 use night_script::PatternBank;
 
@@ -75,6 +76,15 @@ pub struct NightVisionEngine {
     last_flash_seq: u8,
     last_cue_seq: u8,
     remote_resonance: ResonanceInput,
+    field_active: bool,
+    field_energy_rms: f64,
+    field_energy_peak: f64,
+    field_bpm: Option<f64>,
+    field_playing: bool,
+    field_time_origin_us: Option<TimeUs>,
+    field_cue: Option<(String, TimeUs)>,
+    cached_resonance: ResonanceInput,
+    cached_rig_state: SceneRigState,
     cached_uniforms: BunkerGpuUniforms,
     cached_rig: BunkerRigGpuBuffer,
 }
@@ -126,7 +136,7 @@ fn apply_exposure_scale(
 }
 
 impl NightVisionEngine {
-    fn new(autoplay: bool) -> Self {
+    fn new_with_options(autoplay: bool, demo_enabled: bool, exposure_scale: f32) -> Self {
         let blueprint =
             SpaceBlueprint::parse_kdl(BUNKER_KDL).expect("embedded bunker.kdl must be valid");
         let story_spec = StorySpec::parse_kdl(SHOWCASE_32S_KDL)
@@ -146,8 +156,8 @@ impl NightVisionEngine {
             surface,
             pattern_bank,
             story_player,
-            demo_enabled: true,
-            exposure_scale: 0.78,
+            demo_enabled,
+            exposure_scale,
             last_cue: None,
             last_remote_at_sec: None,
             last_remote_seq: None,
@@ -155,14 +165,42 @@ impl NightVisionEngine {
             last_flash_seq: 0,
             last_cue_seq: 0,
             remote_resonance: ResonanceInput::default(),
+            field_active: false,
+            field_energy_rms: 0.0,
+            field_energy_peak: 0.0,
+            field_bpm: None,
+            field_playing: false,
+            field_time_origin_us: None,
+            field_cue: None,
+            cached_resonance: res,
+            cached_rig_state: rig,
             cached_uniforms,
             cached_rig,
         }
     }
 
+    fn new(autoplay: bool) -> Self {
+        Self::new_with_options(autoplay, true, 0.78)
+    }
+
     fn is_remote_live_at(&self, now_sec: f64) -> bool {
         self.last_remote_at_sec
             .is_some_and(|t| now_sec.is_finite() && (now_sec - t) <= REMOTE_LIVE_TIMEOUT_SEC)
+    }
+
+    fn latest_cue(&self) -> Option<(String, TimeUs)> {
+        match (&self.field_cue, &self.last_cue) {
+            (Some(fc), Some(sc)) => {
+                if fc.1 >= sc.1 {
+                    Some(fc.clone())
+                } else {
+                    Some(sc.clone())
+                }
+            }
+            (Some(fc), None) => Some(fc.clone()),
+            (None, Some(sc)) => Some(sc.clone()),
+            (None, None) => None,
+        }
     }
 
     fn advance_frame(&mut self, now_sec: f64) {
@@ -192,22 +230,35 @@ impl NightVisionEngine {
                     self.last_cue = Some((cue, now_us));
                 }
             }
-            let pos = if self.story_player.is_playing() {
-                self.story_player.position_sec(now_us)
+
+            let mut r = if self.field_active {
+                ResonanceInput {
+                    time_origin_us: self.field_time_origin_us.unwrap_or(TimeUs(0)),
+                    playhead_time_us: now_us,
+                    energy_rms: self.field_energy_rms,
+                    energy_peak: self.field_energy_peak,
+                    pulse_bpm: self.field_bpm,
+                    cue_kind: None,
+                    cue_at_time_us: None,
+                }
             } else {
-                12.0
+                let pos = if self.story_player.is_playing() {
+                    self.story_player.position_sec(now_us)
+                } else {
+                    12.0
+                };
+                resolve_effective_resonance(
+                    false,
+                    false,
+                    self.demo_enabled,
+                    &self.remote_resonance,
+                    now_us,
+                    pos,
+                    self.story_player.spec().duration_sec,
+                )
             };
-            let mut r = resolve_effective_resonance(
-                false,
-                false,
-                self.demo_enabled,
-                &self.remote_resonance,
-                now_us,
-                pos,
-                self.story_player.spec().duration_sec,
-            );
-            if let Some((ref kind, at)) = self.last_cue {
-                r.cue_kind = Some(kind.clone());
+            if let Some((kind, at)) = self.latest_cue() {
+                r.cue_kind = Some(kind);
                 r.cue_at_time_us = Some(at);
             }
             r
@@ -218,6 +269,8 @@ impl NightVisionEngine {
             .evaluate_frame(&self.blueprint, &self.surface, &res);
         let (mut u, mut rig_buf) = rig.to_gpu_buffers(&self.blueprint, &self.surface, &res, 1.0);
         apply_exposure_scale(&mut u, &mut rig_buf, self.exposure_scale);
+        self.cached_resonance = res;
+        self.cached_rig_state = rig;
         self.cached_uniforms = u;
         self.cached_rig = rig_buf;
     }
@@ -226,6 +279,14 @@ impl NightVisionEngine {
 #[unsafe(no_mangle)]
 pub extern "C" fn night_engine_new(autoplay: bool) -> *mut NightVisionEngine {
     Box::into_raw(Box::new(NightVisionEngine::new(autoplay)))
+}
+
+/// Creates a macOS main-window engine in static standby (`autoplay = false`, `demo_enabled = false`, `exposure_scale = 1.0`).
+#[unsafe(no_mangle)]
+pub extern "C" fn night_engine_new_standby() -> *mut NightVisionEngine {
+    Box::into_raw(Box::new(NightVisionEngine::new_with_options(
+        false, false, 1.0,
+    )))
 }
 
 /// # Safety
@@ -552,4 +613,313 @@ pub unsafe extern "C" fn night_engine_fill_eye_buffers(
         std::ptr::copy_nonoverlapping(rig.as_bytes().as_ptr(), out_rig_2816, RIG_GPU_BUFFER_BYTES);
     }
     true
+}
+
+/// # Safety
+/// `engine` must be null or a valid pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_camera_count(engine: *const NightVisionEngine) -> i32 {
+    let Some(eng) = (unsafe { engine.as_ref() }) else {
+        return 0;
+    };
+    eng.blueprint.cameras.len() as i32
+}
+
+/// # Safety
+/// `engine` must be null or a valid pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_active_camera_index(engine: *const NightVisionEngine) -> i32 {
+    let Some(eng) = (unsafe { engine.as_ref() }) else {
+        return 0;
+    };
+    eng.surface.active_camera_index as i32
+}
+
+/// # Safety
+/// `engine` must be null or a valid mutable pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_set_active_camera(
+    engine: *mut NightVisionEngine,
+    camera_index: i32,
+) {
+    let Some(eng) = (unsafe { engine.as_mut() }) else {
+        return;
+    };
+    if eng.blueprint.cameras.is_empty() {
+        return;
+    }
+    let clamped = camera_index
+        .max(0)
+        .min((eng.blueprint.cameras.len() - 1) as i32) as usize;
+    eng.surface.active_camera_index = clamped;
+}
+
+/// # Safety
+/// `engine` must be null or a valid pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_is_blackout(engine: *const NightVisionEngine) -> bool {
+    let Some(eng) = (unsafe { engine.as_ref() }) else {
+        return false;
+    };
+    eng.surface.blackout
+}
+
+/// # Safety
+/// `engine` must be null or a valid mutable pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_set_blackout(engine: *mut NightVisionEngine, blackout: bool) {
+    let Some(eng) = (unsafe { engine.as_mut() }) else {
+        return;
+    };
+    eng.surface.blackout = blackout;
+}
+
+/// # Safety
+/// `engine` must be null or a valid pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_is_knob_overridden(
+    engine: *const NightVisionEngine,
+    knob_index_1based: i32,
+) -> bool {
+    let Some(eng) = (unsafe { engine.as_ref() }) else {
+        return false;
+    };
+    let Some(knob) = knob_from_1based(knob_index_1based) else {
+        return false;
+    };
+    let ch = &eng.surface.knobs[knob as usize];
+    ch.overridden || ch.story_value.is_some()
+}
+
+/// # Safety
+/// `engine` must be null or a valid pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_has_lighting_override(
+    engine: *const NightVisionEngine,
+) -> bool {
+    let Some(eng) = (unsafe { engine.as_ref() }) else {
+        return false;
+    };
+    let has_mod = |k: Lpd8Knob| {
+        let ch = &eng.surface.knobs[k as usize];
+        ch.overridden || ch.story_value.is_some()
+    };
+    eng.surface.blackout
+        || has_mod(Lpd8Knob::CeilingIntensity)
+        || has_mod(Lpd8Knob::GridDensity)
+        || has_mod(Lpd8Knob::AccentMix)
+        || has_mod(Lpd8Knob::FloorReflection)
+}
+
+/// # Safety
+/// `engine` must be null or a valid mutable pointer to `NightVisionEngine`.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_set_field_resonance(
+    engine: *mut NightVisionEngine,
+    active: bool,
+    rms: f64,
+    peak: f64,
+    bpm: f64,
+    has_bpm: bool,
+    playing: bool,
+    story_beat: f64,
+    has_story_beat: bool,
+    now_sec: f64,
+) {
+    let Some(eng) = (unsafe { engine.as_mut() }) else {
+        return;
+    };
+    eng.field_active = active;
+    eng.field_energy_rms = if rms.is_finite() {
+        rms.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    eng.field_energy_peak = if peak.is_finite() {
+        peak.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let valid_bpm = if has_bpm && bpm.is_finite() && (1.0..=1_000.0).contains(&bpm) {
+        Some(bpm)
+    } else {
+        None
+    };
+    let was_playing = eng.field_playing;
+    let prev_bpm = eng.field_bpm;
+    eng.field_bpm = valid_bpm;
+    eng.field_playing = playing;
+
+    let now_us = sec_to_time_us(now_sec);
+    if active
+        && playing
+        && has_story_beat
+        && story_beat.is_finite()
+        && story_beat >= 0.0
+        && let Some(b) = valid_bpm
+    {
+        let elapsed_us = (story_beat * 60_000_000.0 / b).round() as i64;
+        let implied = TimeUs(now_us.0.saturating_sub(elapsed_us));
+        let bpm_changed = match prev_bpm {
+            Some(pb) => (pb - b).abs() > 0.01,
+            None => true,
+        };
+        let drift_exceeded = eng
+            .field_time_origin_us
+            .is_none_or(|cur| (cur.0 - implied.0).abs() > 25_000);
+        if !was_playing || bpm_changed || drift_exceeded {
+            eng.field_time_origin_us = Some(implied);
+        }
+    } else if !playing || !active {
+        eng.field_time_origin_us = None;
+    }
+}
+
+/// # Safety
+/// `engine` must be null or a valid mutable pointer; when `kind_len > 0`, `kind_utf8` must point to `kind_len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_trigger_field_cue(
+    engine: *mut NightVisionEngine,
+    kind_utf8: *const u8,
+    kind_len: usize,
+    now_sec: f64,
+) {
+    if engine.is_null() || (kind_len > 0 && kind_utf8.is_null()) {
+        return;
+    }
+    let eng = unsafe { &mut *engine };
+    let bytes = if kind_len == 0 {
+        &[][..]
+    } else {
+        unsafe { slice::from_raw_parts(kind_utf8, kind_len) }
+    };
+    let Ok(raw) = std::str::from_utf8(bytes) else {
+        return;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    eng.field_cue = Some((trimmed.to_string(), sec_to_time_us(now_sec)));
+}
+
+/// # Safety
+/// `engine` must be null or a valid mutable pointer to `NightVisionEngine`.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_apply_vision_light(
+    engine: *mut NightVisionEngine,
+    ceiling: f64,
+    has_ceiling: bool,
+    floor: f64,
+    has_floor: bool,
+    density: f64,
+    has_density: bool,
+    accent_mix: f64,
+    has_accent_mix: bool,
+    blackout: bool,
+    released: bool,
+    now_sec: f64,
+) -> bool {
+    let Some(eng) = (unsafe { engine.as_mut() }) else {
+        return false;
+    };
+    let directive = FieldVisionDirective::Light(FieldLightDirective {
+        ceiling: has_ceiling.then_some(ceiling).filter(|v| v.is_finite()),
+        floor: has_floor.then_some(floor).filter(|v| v.is_finite()),
+        density: has_density.then_some(density).filter(|v| v.is_finite()),
+        accent_mix: has_accent_mix
+            .then_some(accent_mix)
+            .filter(|v| v.is_finite()),
+        blackout,
+        released,
+    });
+    apply_vision_directive(
+        &mut eng.surface,
+        &eng.blueprint,
+        &directive,
+        sec_to_time_us(now_sec),
+    )
+}
+
+/// # Safety
+/// `engine`, `out_uniforms_256` (>= 256 writable bytes), and `out_rig_2816` (>= 2816 writable bytes) must be valid non-null pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_fill_camera_buffers(
+    engine: *const NightVisionEngine,
+    aspect: f32,
+    out_uniforms_256: *mut u8,
+    out_rig_2816: *mut u8,
+) -> bool {
+    if engine.is_null() || out_uniforms_256.is_null() || out_rig_2816.is_null() {
+        return false;
+    }
+    let eng = unsafe { &*engine };
+    let safe_aspect = if aspect.is_finite() && aspect > 0.01 {
+        aspect
+    } else {
+        16.0 / 9.0
+    };
+    let (mut u, mut rig) = eng.cached_rig_state.to_gpu_buffers(
+        &eng.blueprint,
+        &eng.surface,
+        &eng.cached_resonance,
+        safe_aspect,
+    );
+    apply_exposure_scale(&mut u, &mut rig, eng.exposure_scale);
+
+    unsafe {
+        std::ptr::copy_nonoverlapping(u.as_bytes().as_ptr(), out_uniforms_256, 256);
+        std::ptr::copy_nonoverlapping(rig.as_bytes().as_ptr(), out_rig_2816, RIG_GPU_BUFFER_BYTES);
+    }
+    true
+}
+
+/// # Safety
+/// `engine` and `out_rgb_24` (>= 24 writable bytes) must be valid non-null pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_fill_pad_leds(
+    engine: *const NightVisionEngine,
+    out_rgb_24: *mut u8,
+) -> bool {
+    if engine.is_null() || out_rgb_24.is_null() {
+        return false;
+    }
+    let eng = unsafe { &*engine };
+    let mut flat = [0u8; 24];
+    for (i, rgb) in eng.cached_rig_state.pad_leds.iter().enumerate() {
+        flat[i * 3] = rgb.r;
+        flat[i * 3 + 1] = rgb.g;
+        flat[i * 3 + 2] = rgb.b;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(flat.as_ptr(), out_rgb_24, 24);
+    }
+    true
+}
+
+/// # Safety
+/// `engine` and `out_dnvp` (>= `out_cap` writable bytes) must be valid non-null pointers.
+/// Returns `0` without writing if `out_cap < DNVP_PACKET_BYTES` (72 bytes).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_encode_dnvp(
+    engine: *const NightVisionEngine,
+    seq: u64,
+    flash_seq: u8,
+    out_dnvp: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if engine.is_null() || out_dnvp.is_null() || out_cap < DNVP_PACKET_BYTES {
+        return 0;
+    }
+    let eng = unsafe { &*engine };
+    let pat_idx = eng.pattern_bank.active_index().map(|i| i.min(254) as u8);
+    let pkt =
+        DnvpPacket::from_live_state(&eng.surface, &eng.cached_resonance, pat_idx, seq, flash_seq);
+    let bytes = pkt.to_bytes();
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_dnvp, DNVP_PACKET_BYTES);
+    }
+    DNVP_PACKET_BYTES
 }

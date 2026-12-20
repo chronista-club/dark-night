@@ -21,6 +21,7 @@ typedef struct NightEyeViewC {
 } NightEyeViewC;
 
 NightVisionEngine *night_engine_new(bool autoplay);
+NightVisionEngine *night_engine_new_standby(void);
 void night_engine_free(NightVisionEngine *engine);
 
 int32_t night_engine_pattern_count(const NightVisionEngine *engine);
@@ -55,6 +56,61 @@ bool night_engine_fill_eye_buffers(
     const NightEyeViewC *eye,
     uint8_t *out_uniforms_256,
     uint8_t *out_rig_2816
+);
+
+int32_t night_engine_camera_count(const NightVisionEngine *engine);
+int32_t night_engine_active_camera_index(const NightVisionEngine *engine);
+void night_engine_set_active_camera(NightVisionEngine *engine, int32_t camera_index);
+bool night_engine_is_blackout(const NightVisionEngine *engine);
+void night_engine_set_blackout(NightVisionEngine *engine, bool blackout);
+bool night_engine_is_knob_overridden(const NightVisionEngine *engine, int32_t knob_index_1based);
+bool night_engine_has_lighting_override(const NightVisionEngine *engine);
+
+void night_engine_set_field_resonance(
+    NightVisionEngine *engine,
+    bool active,
+    double rms,
+    double peak,
+    double bpm,
+    bool has_bpm,
+    bool playing,
+    double story_beat,
+    bool has_story_beat,
+    double now_sec
+);
+void night_engine_trigger_field_cue(
+    NightVisionEngine *engine,
+    const uint8_t *kind_utf8,
+    size_t kind_len,
+    double now_sec
+);
+bool night_engine_apply_vision_light(
+    NightVisionEngine *engine,
+    double ceiling,
+    bool has_ceiling,
+    double floor,
+    bool has_floor,
+    double density,
+    bool has_density,
+    double accent_mix,
+    bool has_accent_mix,
+    bool blackout,
+    bool released,
+    double now_sec
+);
+bool night_engine_fill_camera_buffers(
+    const NightVisionEngine *engine,
+    float aspect,
+    uint8_t *out_uniforms_256,
+    uint8_t *out_rig_2816
+);
+bool night_engine_fill_pad_leds(const NightVisionEngine *engine, uint8_t *out_rgb_24);
+size_t night_engine_encode_dnvp(
+    const NightVisionEngine *engine,
+    uint64_t seq,
+    uint8_t flash_seq,
+    uint8_t *out_dnvp,
+    size_t out_cap
 );
 
 #ifdef __cplusplus

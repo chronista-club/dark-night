@@ -964,7 +964,7 @@ mod macos_window {
             FieldBridgeHandle::disabled(surface.clone(), field_config.target.clone())
         };
 
-        let initial_autoplay = cli.autoplay || cli.demo || paths.is_app_bundle;
+        let initial_autoplay = cli.autoplay || cli.demo;
         let story_session = StorySession::load_optional(
             Some(paths.story.clone()),
             paths.capture_out.clone(),

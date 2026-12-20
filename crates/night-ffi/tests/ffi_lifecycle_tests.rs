@@ -218,3 +218,107 @@ fn req_w2f_003_ffi_standalone_sculpt_controls_knobs_flash_demo_toggle_and_releas
         night_engine_free(eng);
     }
 }
+
+#[test]
+fn req_win_004_ffi_standby_mac_camera_buffers_field_resonance_and_vision_light_protection() {
+    use night_ffi::{
+        night_engine_active_camera_index, night_engine_apply_vision_light,
+        night_engine_camera_count, night_engine_encode_dnvp, night_engine_fill_camera_buffers,
+        night_engine_fill_pad_leds, night_engine_has_lighting_override, night_engine_is_blackout,
+        night_engine_is_knob_overridden, night_engine_new_standby, night_engine_set_active_camera,
+        night_engine_set_blackout, night_engine_set_field_resonance,
+        night_engine_trigger_field_cue,
+    };
+
+    unsafe {
+        // 1. 静止起動: story=false, demo=false, camera=0 ("wide"), lighting override=false
+        let eng = night_engine_new_standby();
+        assert!(!eng.is_null());
+        assert!(!night_engine_is_story_playing(eng));
+        assert!(!night_engine_is_demo_enabled(eng));
+        assert_eq!(night_engine_camera_count(eng), 4);
+        assert_eq!(night_engine_active_camera_index(eng), 0);
+        assert!(!night_engine_is_blackout(eng));
+        assert!(!night_engine_has_lighting_override(eng));
+
+        // 2. カメラ切替で単眼 256B Uniforms のカメラ座標が確実に変化する
+        night_engine_advance_frame(eng, 0.0);
+        let mut u_cam0 = [0u8; 256];
+        let mut r_cam0 = [0u8; RIG_GPU_BUFFER_BYTES];
+        assert!(night_engine_fill_camera_buffers(
+            eng,
+            16.0 / 9.0,
+            u_cam0.as_mut_ptr(),
+            r_cam0.as_mut_ptr()
+        ));
+
+        night_engine_set_active_camera(eng, 2);
+        assert_eq!(night_engine_active_camera_index(eng), 2);
+        night_engine_advance_frame(eng, 0.0);
+        let mut u_cam2 = [0u8; 256];
+        let mut r_cam2 = [0u8; RIG_GPU_BUFFER_BYTES];
+        assert!(night_engine_fill_camera_buffers(
+            eng,
+            16.0 / 9.0,
+            u_cam2.as_mut_ptr(),
+            r_cam2.as_mut_ptr()
+        ));
+        assert_ne!(
+            u_cam0, u_cam2,
+            "switching camera 0 -> 2 must update monocular camera uniforms"
+        );
+
+        // 3. Lnx Create からの vision.light 適用と Blackout ON 時のノブ値保護
+        assert!(night_engine_apply_vision_light(
+            eng, 4.75, true, // ceiling -> k1 = 1.0
+            0.80, true, // floor -> k4 = 0.8
+            0.0, false, 0.0, false, false, // blackout
+            false, // released
+            1.0,
+        ));
+        assert!(night_engine_has_lighting_override(eng));
+        assert!(night_engine_is_knob_overridden(eng, 1));
+        assert!((night_engine_effective_knob(eng, 1) - 1.0).abs() < 1e-4);
+
+        // Blackout ON (ceiling: 0.0, floor: 0.0, blackout: true) でも K1=1.0 は潰れない
+        assert!(night_engine_apply_vision_light(
+            eng, 0.0, true, 0.0, true, 0.0, false, 0.0, false, true, false, 1.5,
+        ));
+        assert!(night_engine_is_blackout(eng));
+        assert!((night_engine_effective_knob(eng, 1) - 1.0).abs() < 1e-4);
+
+        night_engine_set_blackout(eng, false);
+        assert!(!night_engine_is_blackout(eng));
+
+        // 4. club-field (sound.* 4ステム合成値 + .pulse + .cue) のライブ共鳴注入
+        night_engine_set_field_resonance(eng, true, 0.65, 0.92, 126.0, true, true, 8.0, true, 2.0);
+        let drop_kind = b"drop";
+        night_engine_trigger_field_cue(eng, drop_kind.as_ptr(), drop_kind.len(), 2.0);
+        night_engine_advance_frame(eng, 2.05);
+
+        let mut leds = [0u8; 24];
+        assert!(night_engine_fill_pad_leds(eng, leds.as_mut_ptr()));
+        assert!(
+            leds.iter().any(|&b| b > 0),
+            "pad LEDs must reflect active camera/rig state"
+        );
+
+        let mut small = [0xAAu8; 64];
+        assert_eq!(
+            night_engine_encode_dnvp(eng, 1, 0, small.as_mut_ptr(), small.len()),
+            0,
+            "buffer smaller than 72B DNVP_PACKET_BYTES must be rejected without writing"
+        );
+        assert!(small.iter().all(|&b| b == 0xAA));
+
+        let mut dnvp = [0u8; night_core::DNVP_PACKET_BYTES];
+        let n = night_engine_encode_dnvp(eng, 1, 0, dnvp.as_mut_ptr(), dnvp.len());
+        assert_eq!(n, night_core::DNVP_PACKET_BYTES);
+
+        let rx_eng = night_engine_new(false);
+        assert!(night_engine_ingest_dnvp(rx_eng, dnvp.as_ptr(), n, 3.0));
+        night_engine_free(rx_eng);
+
+        night_engine_free(eng);
+    }
+}
