@@ -126,7 +126,7 @@ pub struct LiveResonanceSources<'a> {
     pub burst: &'a ResonanceInput,
     pub field_connected: bool,
     pub field_disabled: bool,
-    /// Field 上に `.energy` / `.pulse` / `ladyland.tracks` / ライブ `.cue` のどれかがある
+    /// Field 上に `sound.{guitar,bass,drums,kbd}` / `.pulse` / ライブ `.cue` のどれかがある
     pub field_has_signal: bool,
     pub field: &'a ResonanceInput,
     pub demo_enabled: bool,

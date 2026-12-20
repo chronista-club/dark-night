@@ -29,8 +29,12 @@ pub use demo::{
 };
 pub use eval::{EvaluatedSpaceEntity, EvaluatedSpaceFrame, ResonanceInput, TimeUs, evaluate_space};
 pub use field_resonance::{
-    ClubFieldTarget, DARK_NIGHT_CUE_LABEL, DEFAULT_FIELD_NAME, FieldResonanceBuffer,
-    FieldTargetError, LADYLAND_TRACKS_SLOT, LadylandTrackSummary,
+    ClubFieldTarget, DARK_NIGHT_CUE_LABEL, DEFAULT_FIELD_NAME, FieldLightDirective,
+    FieldResonanceBuffer, FieldTargetError, FieldVisionDirective, FieldVisionPlanner,
+    SOUND_BASS_SLOT, SOUND_DRUMS_SLOT, SOUND_GUITAR_SLOT, SOUND_KBD_SLOT, SoundStemKind,
+    SoundStemState, SoundStemsSnapshot, VISION_CAMERA_SLOT, VISION_LIGHT_SLOT,
+    apply_vision_directive, camera_index_to_vision_rig, parse_vision_directive,
+    vision_rig_to_camera_index,
 };
 pub use locale::{
     AppLocale, FieldHudStatus, HudSnapshot, UserPrefs, format_localized_hud_title,

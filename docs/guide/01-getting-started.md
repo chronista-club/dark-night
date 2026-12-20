@@ -55,7 +55,7 @@ cargo run --release -p dark-night -- --no-demo --lang ja
 - **`lnx` 連携**: `lnx-server` が稼働しており `lpd8` が空いている場合、自動的に `DarkNight`（`client_id = "dark-night"`）へ割り当てられ、HUD バッジが `LPD8:MIDI` となって実機パッドの RGB LED が点灯する。
 - **`floor-burst` 共鳴**: `floor-burst` に接続すると HUD バッジが `FloorBurst:LIVE` となり、`Ladyland` や `floor-burst feed` から流れる音の `.energy` / `.pulse` / `.cue` に天井グリッドと床面反射が実時間 `TimeUs` で共鳴する（二重再生防止のため `DarkNight` 自身はスピーカー出力を行わない）。
 
-- **`club-field` 共鳴（`FieldSlave`）**: 常駐 `fieldd` の Field（既定 `#studio`）に入ると、`Ladyland` が置く `ladyland.tracks` / `.pulse` / `.energy` / `.cue` にバンカーが共鳴し、`DarkNight` のカメラ・天井・床・Cue（`camera` / `ceiling` / `floor` / `.cue`）が同じ Field に置き返される。音源の優先順は `FloorBurst:LIVE` ＞ `Field:#studio` ＞ `Demo:124BPM` ＞ 無音待機。Field に入っていても `Ladyland` がまだ何も置いていない（空 Field）ときは `Field:#studio+Demo:124BPM` と表示され、デモ共鳴が鳴る。入場時に Field に残っている古い `.cue` では光らない。
+- **`club-field` 共鳴（`FieldSlave`・統一 SSOT スキーマ）**: 常駐 `fieldd` の Field（既定 `#studio`）に入ると、`Ladyland` が置く 4 パートステム `sound.{guitar,bass,drums,kbd}`・`.pulse`・`.cue` にバンカーが共鳴し、`DarkNight` の空間状態 `vision.camera`（`wide` / `crowd` / `stage` / `orbit`）・`vision.light`（`ceiling` / `floor` / `blackout` / `released` / `density` / `accent_mix`）・`.cue` が同じ Field に双方向同期される。`Lnx Create`（Mac / iPad / iPhone）から `vision.camera` や `vision.light`・`.cue` が `Set` されたときも `DarkNight` 側が即座に追従する。音源の優先順は `FloorBurst:LIVE` ＞ `Field:#studio` ＞ `Demo:124BPM` ＞ 無音待機。Field に入っていても `Ladyland` がまだ何も置いていない（空 Field）ときは `Field:#studio+Demo:124BPM` と表示され、デモ共鳴が鳴る。入場時に Field に残っている古い `.cue` では光らない。
 
 #### `club-field` 接続設定
 
@@ -93,9 +93,9 @@ field ps
 field watch
 ```
 
-- HUD が `Field:#studio+Demo:124BPM` → `Field:#studio` に変われば `Ladyland` の信号を受けている。
-- `Ladyland` で再生すると `.pulse` の `story_beat` にテンポ位相が揃い、`.cue`（drop / break / blackout / downbeat）で天井が反応する。
-- `DarkNight` で `1`〜`4`（カメラ）・`C`（Cue）・`K1`〜`K4` を操作すると、`Ladyland` 側の Field 写しの `camera` / `.cue` / `ceiling` / `floor` が変わる。
+- HUD が `Field:#studio+Demo:124BPM` → `Field:#studio` に変われば `Ladyland` の 4 パートステム（`sound.guitar` / `sound.bass` / `sound.drums` / `sound.kbd`）や `.pulse` を受けている。
+- `Ladyland` で再生すると `.pulse` の `story_beat` にテンポ位相が揃い、`.cue`（`drop` / `build` / `break` / `pulse`）で天井が反応する。
+- `DarkNight` で `1`〜`4`（カメラ）・`C`（Cue）・`B`（Blackout）・`R`（Release）・`K1`〜`K4` を操作すると、`club-field` の `vision.camera` / `vision.light` / `.cue` が更新され、`Lnx Create` から `vision.camera` や `vision.light` を操作すると `DarkNight` 側のカメラ・照明もそのまま追従する。
 - `floor-burst` も同時に立てている場合は `FloorBurst:LIVE` が最優先になる（`club-field` の送出は続く）。
 
 #### 実機 LPD8 mk2 / キーボード対応表

@@ -1,9 +1,11 @@
-//! ローカル常駐 `club-field` (`#<name>` / `@<owner>#<name>`) 用の純粋共鳴バッファ。
+//! ローカル常駐 `club-field` (`#<name>` / `@<owner>#<name>`) 統一 SSOT 共鳴・双方向 Vision 計算層。
 //!
-//! IO を持たない。`dark-night` の `FieldSlave` ブリッジが受け取った slot の
-//! `(rev, payload)` を流し込み、`sample_at(local_now_us)` で [`ResonanceInput`] を得る。
+//! IO を一切持たない純粋計算層（`night-ffi` visionOS クロスコンパイル保護）。
+//! - Sound 購読: `sound.guitar` / `sound.bass` / `sound.drums` / `sound.kbd` + `.pulse` + `.cue`
+//! - Vision 双方向: `vision.camera` (`wide` | `stage` | `crowd` | `orbit`) + `vision.light`
+//! - 旧 `ladyland.tracks` / `.energy` / 旧トップレベル `camera`・`ceiling`・`floor` 互換層は持たない。
 //!
-//! Action: `mem_1Ci8fp9GP8m7ArbhDKgPJd`（Epic: `mem_1Ci8fi2Qxccmv5pxCt61hn`）
+//! Action: `mem_1CiCXmYmkiPEX9Fz33J2Vw`（SSOT 直行: `mem_1CiBoJfWAz2HpqqSsT4zsL` / `mem_1CiCXQBCda1Bm4EcTt3V2a`）
 //! Spec: `docs/spec/11-club-field-resonance.md` / Design: `docs/design/11-club-field-resonance.md`
 
 use std::collections::BTreeMap;
@@ -11,12 +13,23 @@ use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer};
+use serde_json::{Value, json};
 
-use crate::burst_resonance::{CUE_SLOT, ENERGY_SLOT, PULSE_SLOT};
-use crate::eval::{ResonanceInput, TimeUs};
+use crate::blueprint::SpaceBlueprint;
+use crate::burst_resonance::{CUE_SLOT, OutboundFeedItem, PULSE_SLOT};
+use crate::eval::{ResonanceInput, TimeUs, knob_unit};
+use crate::surface::{ControlSurfaceState, Lpd8Knob, Lpd8Pad};
 
-/// Ladyland が Set するトラック一覧 slot。
-pub const LADYLAND_TRACKS_SLOT: &str = "ladyland.tracks";
+/// Ladyland が Set する 4 パートステム slot。
+pub const SOUND_GUITAR_SLOT: &str = "sound.guitar";
+pub const SOUND_BASS_SLOT: &str = "sound.bass";
+pub const SOUND_DRUMS_SLOT: &str = "sound.drums";
+pub const SOUND_KBD_SLOT: &str = "sound.kbd";
+
+/// DarkNight と Lnx Create が双方向 Set / 購読する空間状態 slot。
+pub const VISION_CAMERA_SLOT: &str = "vision.camera";
+pub const VISION_LIGHT_SLOT: &str = "vision.light";
+
 /// 既定ターゲット Field 名（`#studio`）。
 pub const DEFAULT_FIELD_NAME: &str = "studio";
 /// DarkNight 自身が `.cue` に載せる label（自分の echo を見分ける）。
@@ -134,10 +147,139 @@ impl fmt::Display for ClubFieldTarget {
     }
 }
 
+// ───────────────────────── Sound 4 パートステム ─────────────────────────
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SoundStemKind {
+    Guitar,
+    Bass,
+    Drums,
+    Kbd,
+}
+
+impl SoundStemKind {
+    pub const ALL: [Self; 4] = [Self::Guitar, Self::Bass, Self::Drums, Self::Kbd];
+
+    pub fn slot_name(self) -> &'static str {
+        match self {
+            Self::Guitar => SOUND_GUITAR_SLOT,
+            Self::Bass => SOUND_BASS_SLOT,
+            Self::Drums => SOUND_DRUMS_SLOT,
+            Self::Kbd => SOUND_KBD_SLOT,
+        }
+    }
+
+    pub fn from_slot(slot: &str) -> Option<Self> {
+        match slot {
+            SOUND_GUITAR_SLOT => Some(Self::Guitar),
+            SOUND_BASS_SLOT => Some(Self::Bass),
+            SOUND_DRUMS_SLOT => Some(Self::Drums),
+            SOUND_KBD_SLOT => Some(Self::Kbd),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SoundStemState {
+    pub level: f64,
+    pub peak: f64,
+    pub muted: bool,
+    pub voices: u32,
+    pub active: Option<String>,
+}
+
+impl SoundStemState {
+    pub fn effective_level(&self) -> f64 {
+        if self.muted { 0.0 } else { self.level }
+    }
+
+    pub fn effective_peak(&self) -> f64 {
+        if self.muted {
+            0.0
+        } else {
+            self.peak.max(self.level)
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SoundStemsSnapshot {
+    pub guitar: Option<SoundStemState>,
+    pub bass: Option<SoundStemState>,
+    pub drums: Option<SoundStemState>,
+    pub kbd: Option<SoundStemState>,
+}
+
+impl SoundStemsSnapshot {
+    pub fn get(&self, kind: SoundStemKind) -> Option<&SoundStemState> {
+        match kind {
+            SoundStemKind::Guitar => self.guitar.as_ref(),
+            SoundStemKind::Bass => self.bass.as_ref(),
+            SoundStemKind::Drums => self.drums.as_ref(),
+            SoundStemKind::Kbd => self.kbd.as_ref(),
+        }
+    }
+
+    fn set(&mut self, kind: SoundStemKind, state: SoundStemState) {
+        match kind {
+            SoundStemKind::Guitar => self.guitar = Some(state),
+            SoundStemKind::Bass => self.bass = Some(state),
+            SoundStemKind::Drums => self.drums = Some(state),
+            SoundStemKind::Kbd => self.kbd = Some(state),
+        }
+    }
+
+    pub fn any_present(&self) -> bool {
+        self.guitar.is_some() || self.bass.is_some() || self.drums.is_some() || self.kbd.is_some()
+    }
+
+    /// 4 パートステムから全体 `(energy_rms, energy_peak)` を合成する。
+    /// ソロ 1 パートでも空間が痩せず、4 パート合奏時にフルバンドの厚みへ膨らむよう
+    /// `0.65 * active_rms + 0.35 * band_rms` で合成する。
+    pub fn synthesize_energy(&self) -> (f64, f64) {
+        let mut sum_sq = 0.0_f64;
+        let mut active_count = 0_usize;
+        let mut max_peak = 0.0_f64;
+
+        for kind in SoundStemKind::ALL {
+            if let Some(stem) = self.get(kind) {
+                let lvl = clamp_unit(stem.effective_level());
+                let pk = clamp_unit(stem.effective_peak());
+                if pk > max_peak {
+                    max_peak = pk;
+                }
+                if lvl > 1e-4 {
+                    sum_sq += lvl * lvl;
+                    active_count += 1;
+                }
+            }
+        }
+
+        if active_count == 0 {
+            return (0.0, max_peak);
+        }
+
+        let active_rms = (sum_sq / (active_count as f64)).sqrt();
+        let band_rms = (sum_sq / 4.0).sqrt();
+        let rms = clamp_unit(0.65 * active_rms + 0.35 * band_rms);
+        (rms, max_peak.max(rms))
+    }
+}
+
 // ───────────────────────── wire 形 ─────────────────────────
 
 fn de_f64_or_zero<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
     Ok(Option::<f64>::deserialize(deserializer)?.unwrap_or(0.0))
+}
+
+fn de_u32_or_zero<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    let opt = Option::<i64>::deserialize(deserializer)?;
+    Ok(opt.unwrap_or(0).clamp(0, i64::from(u32::MAX)) as u32)
+}
+
+fn de_bool_or_false<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    Ok(Option::<bool>::deserialize(deserializer)?.unwrap_or(false))
 }
 
 fn clamp_unit(v: f64) -> f64 {
@@ -153,11 +295,17 @@ fn valid_bpm(bpm: Option<f64>) -> Option<f64> {
 }
 
 #[derive(Debug, Deserialize)]
-struct WireFieldEnergy {
+struct WireSoundStem {
     #[serde(default, deserialize_with = "de_f64_or_zero")]
-    rms: f64,
-    #[serde(default, deserialize_with = "de_f64_or_zero")]
-    peak: f64,
+    level: f64,
+    #[serde(default)]
+    peak: Option<f64>,
+    #[serde(default, deserialize_with = "de_bool_or_false")]
+    muted: bool,
+    #[serde(default, deserialize_with = "de_u32_or_zero")]
+    voices: u32,
+    #[serde(default)]
+    active: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -179,53 +327,6 @@ struct WireFieldCue {
     label: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct WireLadylandTrack {
-    id: u32,
-    #[serde(default)]
-    #[allow(dead_code)]
-    name: Option<String>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    color: Option<String>,
-    #[serde(default)]
-    selected: bool,
-    #[serde(default, deserialize_with = "de_f64_or_zero")]
-    level: f64,
-}
-
-/// `ladyland.tracks` の要約（共鳴に要る分だけ）。
-#[derive(Clone, Debug, PartialEq)]
-pub struct LadylandTrackSummary {
-    pub track_count: usize,
-    /// 選択中トラックの `id`（1..=64）。
-    pub selected_track: Option<u32>,
-    /// `max(level)`（`[0, 1]` クランプ済み）。
-    pub max_level: f64,
-    /// `sqrt(mean(level^2))`（`[0, 1]` クランプ済み）。
-    pub rms_level: f64,
-}
-
-impl LadylandTrackSummary {
-    /// 壊れた JSON・型違いは `None`。
-    pub fn parse(payload: &[u8]) -> Option<Self> {
-        let tracks: Vec<WireLadylandTrack> = serde_json::from_slice(payload).ok()?;
-        let levels: Vec<f64> = tracks.iter().map(|t| clamp_unit(t.level)).collect();
-        let max_level = levels.iter().copied().fold(0.0_f64, f64::max);
-        let rms_level = if levels.is_empty() {
-            0.0
-        } else {
-            clamp_unit((levels.iter().map(|l| l * l).sum::<f64>() / levels.len() as f64).sqrt())
-        };
-        Some(Self {
-            track_count: tracks.len(),
-            selected_track: tracks.iter().find(|t| t.selected).map(|t| t.id),
-            max_level,
-            rms_level,
-        })
-    }
-}
-
 // ───────────────────────── 共鳴バッファ ─────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -240,18 +341,12 @@ struct LiveCue {
     at_time_us: TimeUs,
 }
 
-/// Field の slot を `local_now_us` 時計ドメインの [`ResonanceInput`] へ写すバッファ。
-///
-/// - slot ごとに `rev` が単調増加したときだけ受理する。
-/// - 初期 snapshot の `.cue` はベースライン記録のみで発火しない。
-/// - `.energy` は保持（強制減衰しない）。未設定なら `ladyland.tracks` から導出。
-/// - `.pulse` の `story_beat` で `time_origin_us` を位相ロックする（25ms 超のずれ・
-///   BPM 変化・再生開始でのみ再アンカー）。
+/// Field の統一 SSOT slot（`sound.{guitar,bass,drums,kbd}` / `.pulse` / `.cue`）を
+/// `local_now_us` 時計ドメインの [`ResonanceInput`] へ写すバッファ。
 #[derive(Clone, Debug, Default)]
 pub struct FieldResonanceBuffer {
     slot_revs: BTreeMap<String, u64>,
-    energy: Option<(f64, f64)>,
-    tracks: Option<LadylandTrackSummary>,
+    stems: SoundStemsSnapshot,
     pulse: Option<PulseState>,
     time_origin_us: Option<TimeUs>,
     last_cue_seq: Option<u64>,
@@ -263,7 +358,7 @@ impl FieldResonanceBuffer {
         Self::default()
     }
 
-    /// `Join` 応答の snapshot を反映する。過去の `.cue` は発火させない。
+    /// `Join` 応答の snapshot を反映する。過去の `.cue` はベースライン記録のみで発火させない。
     pub fn apply_snapshot_slots(
         &mut self,
         slots: impl IntoIterator<Item = (String, u64, Vec<u8>)>,
@@ -273,8 +368,10 @@ impl FieldResonanceBuffer {
             if slot == CUE_SLOT {
                 if self.rev_is_newer(&slot, rev) {
                     self.slot_revs.insert(slot, rev);
-                    if let Ok(cue) = serde_json::from_slice::<WireFieldCue>(&payload) {
-                        self.last_cue_seq = cue.seq.or(self.last_cue_seq);
+                    if let Ok(cue) = serde_json::from_slice::<WireFieldCue>(&payload)
+                        && let Some(seq) = cue.seq
+                    {
+                        self.last_cue_seq = Some(self.last_cue_seq.unwrap_or(0).max(seq));
                     }
                 }
                 continue;
@@ -283,7 +380,7 @@ impl FieldResonanceBuffer {
         }
     }
 
-    /// `Join` 後のライブ更新を 1 件反映する。共鳴に効いたら `true`。
+    /// `Join` 後のライブ更新を 1 件反映する。音楽共鳴に効いたら `true`。
     pub fn apply_slot_update(
         &mut self,
         slot: &str,
@@ -291,33 +388,41 @@ impl FieldResonanceBuffer {
         payload: &[u8],
         local_now_us: TimeUs,
     ) -> bool {
-        if !matches!(
-            slot,
-            ENERGY_SLOT | PULSE_SLOT | CUE_SLOT | LADYLAND_TRACKS_SLOT
-        ) {
+        if let Some(stem_kind) = SoundStemKind::from_slot(slot) {
+            if !self.rev_is_newer(slot, rev) {
+                return false;
+            }
+            let Ok(parsed) = serde_json::from_slice::<WireSoundStem>(payload) else {
+                return false;
+            };
+            let level = clamp_unit(parsed.level);
+            let peak = clamp_unit(parsed.peak.unwrap_or(level)).max(level);
+            self.stems.set(
+                stem_kind,
+                SoundStemState {
+                    level,
+                    peak,
+                    muted: parsed.muted,
+                    voices: parsed.voices,
+                    active: parsed.active.filter(|s| !s.is_empty()),
+                },
+            );
+            self.slot_revs.insert(slot.to_string(), rev);
+            return true;
+        }
+
+        if !matches!(slot, PULSE_SLOT | CUE_SLOT) {
             return false;
         }
         if !self.rev_is_newer(slot, rev) {
             return false;
         }
-        let applied = match slot {
-            ENERGY_SLOT => match serde_json::from_slice::<WireFieldEnergy>(payload) {
-                Ok(e) => {
-                    self.energy = Some((clamp_unit(e.rms), clamp_unit(e.peak)));
-                    true
-                }
-                Err(_) => false,
-            },
-            LADYLAND_TRACKS_SLOT => match LadylandTrackSummary::parse(payload) {
-                Some(summary) => {
-                    self.tracks = Some(summary);
-                    true
-                }
-                None => false,
-            },
+
+        match slot {
             PULSE_SLOT => match serde_json::from_slice::<WireFieldPulse>(payload) {
                 Ok(p) => {
                     self.apply_pulse(p, local_now_us);
+                    self.slot_revs.insert(slot.to_string(), rev);
                     true
                 }
                 Err(_) => false,
@@ -325,9 +430,11 @@ impl FieldResonanceBuffer {
             CUE_SLOT => {
                 // 不正 JSON でも rev は進める（同じ rev の再配送で発火し直さない）
                 self.slot_revs.insert(slot.to_string(), rev);
-                return match serde_json::from_slice::<WireFieldCue>(payload) {
+                match serde_json::from_slice::<WireFieldCue>(payload) {
                     Ok(cue) => {
-                        self.last_cue_seq = cue.seq.or(self.last_cue_seq);
+                        if let Some(seq) = cue.seq {
+                            self.last_cue_seq = Some(self.last_cue_seq.unwrap_or(0).max(seq));
+                        }
                         if cue.label.as_deref() == Some(DARK_NIGHT_CUE_LABEL) {
                             // 自分の Set の echo。ローカルではすでに光っている
                             false
@@ -340,14 +447,10 @@ impl FieldResonanceBuffer {
                         }
                     }
                     Err(_) => false,
-                };
+                }
             }
             _ => false,
-        };
-        if applied {
-            self.slot_revs.insert(slot.to_string(), rev);
         }
-        applied
     }
 
     fn rev_is_newer(&self, slot: &str, rev: u64) -> bool {
@@ -388,29 +491,23 @@ impl FieldResonanceBuffer {
         }
     }
 
-    /// `.energy` / `.pulse` / `ladyland.tracks` / ライブ `.cue` のどれかがあれば `true`。
+    /// `sound.{guitar,bass,drums,kbd}` / `.pulse` / ライブ `.cue` のどれかがあれば `true`。
     pub fn has_musical_signal(&self) -> bool {
-        self.energy.is_some()
-            || self.pulse.is_some()
-            || self.tracks.is_some()
-            || self.live_cue.is_some()
+        self.stems.any_present() || self.pulse.is_some() || self.live_cue.is_some()
     }
 
-    pub fn track_summary(&self) -> Option<&LadylandTrackSummary> {
-        self.tracks.as_ref()
+    pub fn stems(&self) -> &SoundStemsSnapshot {
+        &self.stems
     }
 
-    /// 最後に見た `.cue` の `seq`（snapshot のベースラインを含む）。
+    /// 最後に見た `.cue` の最大 `seq`（snapshot のベースラインを含む）。
     pub fn last_cue_seq(&self) -> Option<u64> {
         self.last_cue_seq
     }
 
     /// `playhead_time_us` は常に `local_now_us`（`Flash` / `cue_at_time_us` と同じ時計）。
     pub fn sample_at(&self, local_now_us: TimeUs) -> ResonanceInput {
-        let (energy_rms, energy_peak) = self
-            .energy
-            .or_else(|| self.tracks.as_ref().map(|t| (t.rms_level, t.max_level)))
-            .unwrap_or((0.0, 0.0));
+        let (energy_rms, energy_peak) = self.stems.synthesize_energy();
         let (cue_kind, cue_at_time_us) = match &self.live_cue {
             Some(cue) => (Some(cue.kind.clone()), Some(cue.at_time_us)),
             None => (None, None),
@@ -424,5 +521,341 @@ impl FieldResonanceBuffer {
             cue_kind,
             cue_at_time_us,
         }
+    }
+}
+
+// ───────────────────── Vision (`vision.camera` / `vision.light`) 双方向 ─────────────────────
+
+/// `clubs/bunker.kdl` 等のカメラ index を `vision.camera` 標準リグ名（`wide` | `crowd` | `stage` | `orbit`）へ写す。
+pub fn camera_index_to_vision_rig(blueprint: &SpaceBlueprint, camera_index: usize) -> &'static str {
+    if !blueprint.cameras.is_empty() {
+        let idx = camera_index.min(blueprint.cameras.len() - 1);
+        match blueprint.cameras[idx].id.as_str() {
+            "wide" => return "wide",
+            "crowd" | "low-grid" => return "crowd",
+            "stage" | "silhouette" => return "stage",
+            "orbit" | "closeup" => return "orbit",
+            _ => {}
+        }
+    }
+    match camera_index {
+        0 => "wide",
+        1 => "crowd",
+        2 => "stage",
+        _ => "orbit",
+    }
+}
+
+/// `vision.camera` の `rig` 名から `blueprint` 上のカメラ index を解決する。未知の名前は `None`。
+pub fn vision_rig_to_camera_index(blueprint: &SpaceBlueprint, rig: &str) -> Option<usize> {
+    let trimmed = rig.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(exact) = blueprint.cameras.iter().position(|c| c.id == trimmed) {
+        return Some(exact);
+    }
+    let aliased_id = match trimmed {
+        "wide" => Some(("wide", 0_usize)),
+        "crowd" | "low-grid" => Some(("low-grid", 1_usize)),
+        "stage" | "silhouette" => Some(("silhouette", 2_usize)),
+        "orbit" | "closeup" => Some(("closeup", 3_usize)),
+        _ => None,
+    }?;
+    if let Some(pos) = blueprint.cameras.iter().position(|c| c.id == aliased_id.0) {
+        return Some(pos);
+    }
+    if blueprint.cameras.is_empty() {
+        Some(aliased_id.1)
+    } else {
+        Some(aliased_id.1.min(blueprint.cameras.len() - 1))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldLightDirective {
+    pub ceiling: Option<f64>,
+    pub floor: Option<f64>,
+    pub density: Option<f64>,
+    pub accent_mix: Option<f64>,
+    pub blackout: bool,
+    pub released: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum FieldVisionDirective {
+    CameraRig(String),
+    Light(FieldLightDirective),
+}
+
+#[derive(Debug, Deserialize)]
+struct WireVisionLight {
+    #[serde(default)]
+    ceiling: Option<f64>,
+    #[serde(default)]
+    floor: Option<f64>,
+    #[serde(default)]
+    density: Option<f64>,
+    #[serde(default)]
+    accent_mix: Option<f64>,
+    #[serde(default, deserialize_with = "de_bool_or_false")]
+    blackout: bool,
+    #[serde(default, deserialize_with = "de_bool_or_false")]
+    released: bool,
+}
+
+/// 外部（`Lnx Create` 等）が Set した `vision.camera` / `vision.light` を [`FieldVisionDirective`] へパースする。
+pub fn parse_vision_directive(slot: &str, payload: &[u8]) -> Option<FieldVisionDirective> {
+    match slot {
+        VISION_CAMERA_SLOT => {
+            let val: Value = serde_json::from_slice(payload).ok()?;
+            let rig = val
+                .get("rig")
+                .and_then(Value::as_str)
+                .or_else(|| val.as_str())?
+                .trim();
+            if rig.is_empty() {
+                None
+            } else {
+                Some(FieldVisionDirective::CameraRig(rig.to_string()))
+            }
+        }
+        VISION_LIGHT_SLOT => {
+            let parsed: WireVisionLight = serde_json::from_slice(payload).ok()?;
+            let clean_opt = |v: Option<f64>| v.filter(|x| x.is_finite());
+            Some(FieldVisionDirective::Light(FieldLightDirective {
+                ceiling: clean_opt(parsed.ceiling),
+                floor: clean_opt(parsed.floor),
+                density: clean_opt(parsed.density),
+                accent_mix: clean_opt(parsed.accent_mix),
+                blackout: parsed.blackout,
+                released: parsed.released,
+            }))
+        }
+        _ => None,
+    }
+}
+
+/// 外部からの [`FieldVisionDirective`] を [`ControlSurfaceState`] へ適用する。状態が変化したら `true`。
+pub fn apply_vision_directive(
+    surface: &mut ControlSurfaceState,
+    blueprint: &SpaceBlueprint,
+    directive: &FieldVisionDirective,
+    playhead: TimeUs,
+) -> bool {
+    let before = surface.clone();
+    match directive {
+        FieldVisionDirective::CameraRig(rig) => {
+            let Some(idx) = vision_rig_to_camera_index(blueprint, rig) else {
+                return false;
+            };
+            surface.active_camera_index = idx;
+        }
+        FieldVisionDirective::Light(light) => {
+            if light.released {
+                surface.blackout = false;
+                surface.hit_pad(Lpd8Pad::ReleaseOverrides, playhead);
+            } else {
+                surface.blackout = light.blackout;
+                // Blackout ON 時に Lnx Create が送る ceiling: 0.0 / floor: 0.0 で元のノブ位置を潰さない
+                if !light.blackout {
+                    if let Some(ceiling) = light.ceiling {
+                        let k1 = ((ceiling - 0.25) / 4.5).clamp(0.0, 1.0);
+                        surface.turn_knob(Lpd8Knob::CeilingIntensity, k1);
+                    }
+                    if let Some(floor) = light.floor {
+                        surface.turn_knob(Lpd8Knob::FloorReflection, floor.clamp(0.0, 1.0));
+                    }
+                    if let Some(dens) = light.density {
+                        surface.turn_knob(Lpd8Knob::GridDensity, dens.clamp(0.0, 1.0));
+                    }
+                    if let Some(acc) = light.accent_mix {
+                        surface.turn_knob(Lpd8Knob::AccentMix, acc.clamp(0.0, 1.0));
+                    }
+                }
+            }
+        }
+    }
+    *surface != before
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct QuantizedVisionLight {
+    ceiling_milli: i32,
+    floor_milli: i32,
+    density_milli: i32,
+    accent_milli: i32,
+    blackout: bool,
+    released: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FieldVisionPlanner {
+    last_camera_rig: Option<&'static str>,
+    last_light: Option<QuantizedVisionLight>,
+    last_cue_count: u64,
+    cue_seq_floor: u64,
+}
+
+impl FieldVisionPlanner {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_cue_baseline(emitted_cue_count: u64, initial_cue_seq_floor: u64) -> Self {
+        Self {
+            last_cue_count: emitted_cue_count,
+            cue_seq_floor: initial_cue_seq_floor,
+            ..Self::default()
+        }
+    }
+
+    /// Field 上で観測した `.cue` の `seq` を取り込み、次回送出 `seq` が必ずそれを上回るようにする。
+    pub fn observe_cue_seq(&mut self, seq: u64) {
+        self.cue_seq_floor = self.cue_seq_floor.max(seq);
+    }
+
+    /// 外部 `vision.camera` を取り込んだ直後のカメラリグ状態のみを記録し、同値のエコー再送を防ぐ。
+    pub fn absorb_applied_camera(
+        &mut self,
+        blueprint: &SpaceBlueprint,
+        surface: &ControlSurfaceState,
+    ) {
+        self.last_camera_rig = Some(camera_index_to_vision_rig(
+            blueprint,
+            surface.active_camera_index,
+        ));
+    }
+
+    /// 外部 `vision.light` を取り込んだ直後の照明状態のみを記録し、同値のエコー再送を防ぐ。
+    pub fn absorb_applied_light(&mut self, surface: &ControlSurfaceState) {
+        let (q_light, _) = Self::compute_vision_light(surface);
+        self.last_light = Some(q_light);
+    }
+
+    /// 外部 [`FieldVisionDirective`] を [`apply_vision_directive`] で取り込んだ直後、
+    /// 該当する slot（`vision.camera` または `vision.light`）の送出プランナ状態のみを同期させる。
+    /// 引き継いでいない他方の slot（ローカル override 側や未シード側）の初回 `Set` を潰さない。
+    pub fn absorb_applied_directive(
+        &mut self,
+        blueprint: &SpaceBlueprint,
+        surface: &ControlSurfaceState,
+        directive: &FieldVisionDirective,
+    ) {
+        match directive {
+            FieldVisionDirective::CameraRig(rig) => {
+                if vision_rig_to_camera_index(blueprint, rig).is_some() {
+                    self.absorb_applied_camera(blueprint, surface);
+                }
+            }
+            FieldVisionDirective::Light(_) => {
+                self.absorb_applied_light(surface);
+            }
+        }
+    }
+
+    /// 外部 `vision.camera` と `vision.light` の双方を取り込んだ直後の `surface` を一括記録する。
+    pub fn absorb_applied_surface(
+        &mut self,
+        blueprint: &SpaceBlueprint,
+        surface: &ControlSurfaceState,
+    ) {
+        self.absorb_applied_camera(blueprint, surface);
+        self.absorb_applied_light(surface);
+    }
+
+    fn compute_vision_light(surface: &ControlSurfaceState) -> (QuantizedVisionLight, Value) {
+        let k1 = knob_unit(surface, Lpd8Knob::CeilingIntensity);
+        let k2 = knob_unit(surface, Lpd8Knob::GridDensity);
+        let k3 = knob_unit(surface, Lpd8Knob::AccentMix);
+        let k4 = knob_unit(surface, Lpd8Knob::FloorReflection);
+        let dimmer = if surface.blackout {
+            0.0
+        } else {
+            knob_unit(surface, Lpd8Knob::MasterDimmer)
+        };
+
+        let has_active_mod = |k: Lpd8Knob| {
+            let ch = &surface.knobs[k as usize];
+            ch.overridden || ch.story_value.is_some()
+        };
+        let light_overridden = surface.blackout
+            || has_active_mod(Lpd8Knob::CeilingIntensity)
+            || has_active_mod(Lpd8Knob::GridDensity)
+            || has_active_mod(Lpd8Knob::AccentMix)
+            || has_active_mod(Lpd8Knob::FloorReflection);
+        let released = !light_overridden;
+
+        let ceiling = (k1 * 4.5 + 0.25) * dimmer;
+        let floor = k4 * dimmer;
+
+        let key = QuantizedVisionLight {
+            ceiling_milli: (ceiling * 1000.0).round() as i32,
+            floor_milli: (floor * 1000.0).round() as i32,
+            density_milli: (k2 * 1000.0).round() as i32,
+            accent_milli: (k3 * 1000.0).round() as i32,
+            blackout: surface.blackout,
+            released,
+        };
+        let payload = json!({
+            "ceiling": ceiling,
+            "floor": floor,
+            "density": k2,
+            "accent_mix": k3,
+            "blackout": surface.blackout,
+            "released": released,
+        });
+        (key, payload)
+    }
+
+    /// `club-field` へ送出する差分（`vision.camera` / `vision.light` / `.cue` のみ）を計画する。
+    pub fn diff(
+        &mut self,
+        blueprint: &SpaceBlueprint,
+        surface: &ControlSurfaceState,
+    ) -> Vec<OutboundFeedItem> {
+        let mut out = Vec::new();
+
+        let rig = camera_index_to_vision_rig(blueprint, surface.active_camera_index);
+        if self.last_camera_rig != Some(rig) {
+            self.last_camera_rig = Some(rig);
+            out.push(OutboundFeedItem {
+                slot: VISION_CAMERA_SLOT.to_string(),
+                value: json!({ "rig": rig }),
+                immediate: true,
+            });
+        }
+
+        if surface.emitted_cue_count > self.last_cue_count {
+            self.last_cue_count = surface.emitted_cue_count;
+            self.cue_seq_floor = self.cue_seq_floor.saturating_add(1);
+            out.push(OutboundFeedItem {
+                slot: CUE_SLOT.to_string(),
+                value: json!({
+                    "seq": self.cue_seq_floor,
+                    "kind": "drop",
+                    "label": DARK_NIGHT_CUE_LABEL,
+                }),
+                immediate: true,
+            });
+        }
+
+        let (q_light, light_val) = Self::compute_vision_light(surface);
+        if self.last_light != Some(q_light) {
+            let immediate = match self.last_light {
+                None => true,
+                Some(prev) => {
+                    prev.blackout != q_light.blackout || prev.released != q_light.released
+                }
+            };
+            self.last_light = Some(q_light);
+            out.push(OutboundFeedItem {
+                slot: VISION_LIGHT_SLOT.to_string(),
+                value: light_val,
+                immediate,
+            });
+        }
+
+        out
     }
 }

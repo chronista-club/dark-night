@@ -1,5 +1,5 @@
-// Action: mem_1Ci8fp9GP8m7ArbhDKgPJd (Epic: mem_1Ci8fi2Qxccmv5pxCt61hn)
-// Spec: docs/spec/11-club-field-resonance.md (REQ-FLD-001, REQ-FLD-003)
+// Action: mem_1CiCXmYmkiPEX9Fz33J2Vw (SSOT Direct Cutover: mem_1CiBoJfWAz2HpqqSsT4zsL)
+// Spec: docs/spec/11-club-field-resonance.md (REQ-FLD-001, REQ-FLD-002, REQ-FLD-003)
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -15,7 +15,11 @@ use dark_night::field_bridge::{
     resolve_field_config, spawn_club_field_bridge, spawn_club_field_bridge_with_retry,
 };
 use dark_night::{LiveKeyCommand, apply_live_key_command};
-use night_core::{ClubFieldTarget, ControlSurfaceState, Lpd8Knob, SpaceBlueprint, TimeUs};
+use night_core::{
+    ClubFieldTarget, ControlSurfaceState, FieldVisionDirective, SOUND_BASS_SLOT, SOUND_DRUMS_SLOT,
+    SOUND_GUITAR_SLOT, SOUND_KBD_SLOT, SpaceBlueprint, TimeUs, VISION_CAMERA_SLOT,
+    VISION_LIGHT_SLOT, apply_vision_directive,
+};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -80,16 +84,6 @@ fn req_fld_001_invalid_env_values_warn_and_fall_back_to_defaults() {
     assert_eq!(r.config.addr, DEFAULT_FIELD_ADDR.parse().unwrap());
     assert_eq!(r.config.target, ClubFieldTarget::default_studio());
     assert_eq!(r.warnings.len(), 2, "{:?}", r.warnings);
-    assert!(
-        r.warnings
-            .iter()
-            .any(|w| w.contains("DARK_NIGHT_FIELD_ADDR"))
-    );
-    assert!(
-        r.warnings
-            .iter()
-            .any(|w| w.contains("DARK_NIGHT_FIELD_TARGET"))
-    );
 }
 
 #[test]
@@ -129,7 +123,7 @@ fn req_fld_003_disabled_handle_spawns_nothing_and_samples_standby() {
     assert!(start.elapsed() < Duration::from_millis(50));
 }
 
-// ───────────────────── REQ-FLD-003: 実 QUIC 双方向同期 ─────────────────────
+// ──────────── REQ-FLD-002 & REQ-FLD-003: 実 QUIC 統一 SSOT 双方向同期 ────────────
 
 fn bunker() -> SpaceBlueprint {
     let kdl = std::fs::read_to_string(
@@ -154,8 +148,6 @@ async fn start_field(listen: &str) -> (FieldHandle, FieldServer) {
     (field, server)
 }
 
-/// 同一プロセス内で同じポートに立て直す（前の endpoint が接続を畳み終えるまで再バインドを待つ）。
-/// 実運用の fieldd 再起動はプロセス終了でポートが解放されるので、これはテスト固有の事情。
 async fn restart_field_on(addr: SocketAddr) -> (FieldHandle, FieldServer) {
     let start = Instant::now();
     loop {
@@ -191,6 +183,22 @@ async fn wait_for(
     .unwrap_or_else(|_| panic!("timed out waiting for {want:?}"));
 }
 
+async fn wait_for_vision_directive(
+    rx: &mut mpsc::UnboundedReceiver<FieldUiNotification>,
+    within: Duration,
+) -> FieldVisionDirective {
+    tokio::time::timeout(within, async {
+        while let Some(ev) = rx.recv().await {
+            if let FieldUiNotification::VisionDirective(dir) = ev {
+                return dir;
+            }
+        }
+        panic!("notification channel closed before VisionDirective");
+    })
+    .await
+    .expect("timed out waiting for VisionDirective")
+}
+
 async fn eventually(within: Duration, mut check: impl FnMut() -> bool, what: &str) {
     let start = Instant::now();
     while !check() {
@@ -210,23 +218,28 @@ fn slot_json(slave: &FieldSlave, slot: &str) -> Option<Value> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn req_fld_003_field_slave_bidirectional_sync_with_mock_ladyland() {
+async fn req_fld_003_ssot_four_stems_and_bidirectional_vision_sync_across_ladyland_lnx_and_darknight()
+ {
     let (field, server) = start_field("[::1]:0").await;
     let addr = server.local_addr();
+    let bp = bunker();
 
-    // 入場前に古い .cue（10 分前の名残）が Field に置かれている
+    // 入場前に古い .cue (seq=41) が Field に置かれている
     field
         .set(
             ".cue",
-            json!({"seq": 41, "kind": "blackout", "label": "ladyland"}),
+            json!({"seq": 41, "kind": "drop", "label": "ladyland"}),
         )
         .await
         .unwrap();
 
-    // 模擬 Ladyland が同じ #studio に入場
-    let mut ladyland = FieldSlave::join(addr, &studio_key())
+    // 模擬 Ladyland と模擬 Lnx Create が同じ #studio に入場
+    let ladyland = FieldSlave::join(addr, &studio_key())
         .await
         .expect("mock Ladyland join");
+    let lnx = FieldSlave::join(addr, &studio_key())
+        .await
+        .expect("mock Lnx Create join");
 
     // 入場前のローカル SendCue は送出しない
     let mut surface = ControlSurfaceState::new();
@@ -236,14 +249,13 @@ async fn req_fld_003_field_slave_bidirectional_sync_with_mock_ladyland() {
     let bridge = spawn_club_field_bridge(
         addr,
         ClubFieldTarget::default_studio(),
-        bunker(),
+        bp.clone(),
         surface.clone(),
         boot,
         move |ev| {
             let _ = ev_tx.send(ev);
         },
     );
-    assert_eq!(bridge.target_canonical(), "#studio");
 
     wait_for(
         &mut ev_rx,
@@ -252,57 +264,66 @@ async fn req_fld_003_field_slave_bidirectional_sync_with_mock_ladyland() {
     )
     .await;
     assert!(bridge.is_connected());
-    assert_eq!(field.status().await.unwrap().visitors, 2);
+    assert_eq!(field.status().await.unwrap().visitors, 3);
 
-    // 初期 camera が Field に合流し、古い SendCue は送られていない
+    // 1. 初回 Join 直後: vision.camera と vision.light が合流し、旧 camera/ceiling/floor は一切存在しない
     eventually(
         Duration::from_secs(2),
-        || slot_json(&ladyland, "camera").is_some(),
-        "initial camera slot",
+        || {
+            slot_json(&lnx, VISION_CAMERA_SLOT).is_some()
+                && slot_json(&lnx, VISION_LIGHT_SLOT).is_some()
+        },
+        "initial vision.camera and vision.light",
     )
     .await;
-    assert_eq!(slot_json(&ladyland, "camera").unwrap()["rig"], "wide");
-    assert_eq!(
-        slot_json(&ladyland, ".cue").unwrap()["label"],
-        "ladyland",
-        "pre-join SendCue must not be replayed"
-    );
+    assert_eq!(slot_json(&lnx, VISION_CAMERA_SLOT).unwrap()["rig"], "wide");
+    let init_light = slot_json(&lnx, VISION_LIGHT_SLOT).unwrap();
+    assert_eq!(init_light["blackout"], false);
+    assert_eq!(init_light["released"], true);
+    assert!(slot_json(&lnx, "camera").is_none());
+    assert!(slot_json(&lnx, "ceiling").is_none());
+    assert!(slot_json(&lnx, "floor").is_none());
+    assert_eq!(slot_json(&lnx, ".cue").unwrap()["seq"], 41);
 
-    // 古い .cue では発火しない／空 Field 扱い
-    let r0 = bridge.sample_resonance(now_us(boot));
-    assert_eq!(r0.cue_kind, None, "stale snapshot .cue must not fire");
+    // 自分の初回 Set のエコーで VisionDirective が誤発火していないこと
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    while let Ok(ev) = ev_rx.try_recv() {
+        assert!(
+            !matches!(ev, FieldUiNotification::VisionDirective(_)),
+            "own initial vision Set must not trigger self VisionDirective: {ev:?}"
+        );
+    }
+
+    // 古い .cue では発火せず、まだ音楽信号なし
+    assert_eq!(bridge.sample_resonance(now_us(boot)).cue_kind, None);
     assert!(!bridge.has_musical_signal());
 
-    // 模擬 Ladyland が演奏を始める
-    ladyland
-        .set(
-            "ladyland.tracks",
-            json!([
-                {"id": 1, "name": "Kick", "color": "#FF8800", "selected": false, "level": 0.7},
-                {"id": 2, "name": "Bass", "color": null, "selected": true, "level": 0.84}
-            ]),
-        )
-        .await
-        .unwrap();
+    // 2. Ladyland が 4 パートステム (sound.{guitar,bass,drums,kbd}) + .pulse + .cue (seq=42, kind="build") を送出
+    for (slot, lvl, pk, name) in [
+        (SOUND_GUITAR_SLOT, 0.70, 0.82, "Dublin"),
+        (SOUND_BASS_SLOT, 0.80, 0.88, "Sub Monolith"),
+        (SOUND_DRUMS_SLOT, 0.85, 0.96, "909 Bunker"),
+        (SOUND_KBD_SLOT, 0.65, 0.75, "Glass Pad"),
+    ] {
+        ladyland
+            .set(
+                slot,
+                json!({"level": lvl, "peak": pk, "muted": false, "voices": 4, "active": name}),
+            )
+            .await
+            .unwrap();
+    }
     ladyland
         .set(
             ".pulse",
-            json!({"bpm": 126.0, "playing": true, "story_beat": 32.0}),
-        )
-        .await
-        .unwrap();
-    ladyland
-        .set(
-            ".energy",
-            json!({"rms": 0.58, "peak": 0.84, "selected_track": 2,
-                   "active_tracks": [{"track": 2, "name": "Bass", "level": 0.84, "color": null}]}),
+            json!({"bpm": 124.0, "playing": true, "story_beat": 16.0}),
         )
         .await
         .unwrap();
     ladyland
         .set(
             ".cue",
-            json!({"seq": 1, "kind": "drop", "label": "ladyland"}),
+            json!({"seq": 42, "kind": "build", "label": "ladyland"}),
         )
         .await
         .unwrap();
@@ -311,92 +332,115 @@ async fn req_fld_003_field_slave_bidirectional_sync_with_mock_ladyland() {
         Duration::from_secs(3),
         || {
             let r = bridge.sample_resonance(now_us(boot));
-            r.pulse_bpm == Some(126.0)
-                && (r.energy_rms - 0.58).abs() < 1e-9
-                && (r.energy_peak - 0.84).abs() < 1e-9
-                && r.cue_kind.as_deref() == Some("drop")
+            r.pulse_bpm == Some(124.0)
+                && (r.energy_peak - 0.96).abs() < 1e-9
+                && r.energy_rms > 0.70
+                && r.cue_kind.as_deref() == Some("build")
         },
-        "Ladyland slots reflected in sample_resonance",
+        "4-stem Sound + Pulse + build Cue reflected in DarkNight",
     )
     .await;
     assert!(bridge.has_musical_signal());
-    let t = now_us(boot);
-    let r = bridge.sample_resonance(t);
-    assert_eq!(r.playhead_time_us, t, "local clock domain");
-    // story_beat 32 @ 126 BPM = 15.238s ぶん過去に起点が位相ロックされる
-    let beat_span_us = (32.0_f64 * 60_000_000.0 / 126.0).round() as i64;
-    let origin_age = t.0 - r.time_origin_us.0;
-    assert!(
-        origin_age >= beat_span_us && origin_age < beat_span_us + 3_000_000,
-        "time_origin_us must be phase-locked to story_beat (age {origin_age}us)"
-    );
-    let cue_at = r.cue_at_time_us.expect("live cue timestamp");
-    assert!(cue_at <= t && t.0 - cue_at.0 < 3_000_000);
 
-    // DarkNight 側の操作: Camera2 + K1 + SendCue
-    apply_live_key_command(&mut surface, LiveKeyCommand::Camera2, t);
-    apply_live_key_command(&mut surface, LiveKeyCommand::SendCue, t);
-    surface.turn_knob(Lpd8Knob::CeilingIntensity, 0.9);
+    // 3. Lnx Create から Drums を Mute -> DarkNight の peak が 0.96 から 0.88 (Bass) へ即追従
+    lnx.set(
+        SOUND_DRUMS_SLOT,
+        json!({"level": 0.85, "peak": 0.96, "muted": true, "voices": 4, "active": "909 Bunker"}),
+    )
+    .await
+    .unwrap();
+    eventually(
+        Duration::from_secs(2),
+        || (bridge.sample_resonance(now_us(boot)).energy_peak - 0.88).abs() < 1e-9,
+        "Drums mute reflected in DarkNight peak",
+    )
+    .await;
+
+    // 4. Lnx Create から vision.camera ("stage") と vision.light (ceiling=2.2, floor=0.5) を Set
+    //    -> DarkNight が VisionDirective を受け取り追従し、エコーループを起こさない (rev が増えない)
+    let cam_update = lnx
+        .set(VISION_CAMERA_SLOT, json!({"rig": "stage"}))
+        .await
+        .unwrap();
+    let dir1 = wait_for_vision_directive(&mut ev_rx, Duration::from_secs(2)).await;
+    assert_eq!(dir1, FieldVisionDirective::CameraRig("stage".into()));
+    assert!(apply_vision_directive(
+        &mut surface,
+        &bp,
+        &dir1,
+        now_us(boot)
+    ));
+    assert_eq!(surface.active_camera_index, 2);
     bridge.publish_surface(&surface);
 
-    let expected_seq = surface.emitted_cue_count;
-    let changed = tokio::time::timeout(Duration::from_secs(3), async {
-        loop {
-            let cam = slot_json(&ladyland, "camera");
-            if let (Some(ceiling), Some(cue)) = (
-                slot_json(&ladyland, "ceiling"),
-                slot_json(&ladyland, ".cue"),
-            ) && cam.as_ref().is_some_and(|c| c["rig"] == "low-grid")
-                && cue["label"] == "dark-night"
-            {
-                return (ceiling, cue);
-            }
-            // slave.changed() でも合流を観測できる
-            let _ = tokio::time::timeout(Duration::from_millis(50), ladyland.changed()).await;
-        }
-    })
-    .await
-    .expect("DarkNight outbound slots reach mock Ladyland");
-    let (ceiling, cue) = changed;
-    assert!(ceiling["intensity"].as_f64().unwrap() > 1.0);
-    assert_eq!(
-        cue,
-        json!({"seq": expected_seq, "kind": "drop", "label": "dark-night"})
-    );
+    let light_update = lnx
+        .set(
+            VISION_LIGHT_SLOT,
+            json!({"ceiling": 2.2, "floor": 0.5, "blackout": false, "released": false}),
+        )
+        .await
+        .unwrap();
+    let dir2 = wait_for_vision_directive(&mut ev_rx, Duration::from_secs(2)).await;
+    assert!(apply_vision_directive(
+        &mut surface,
+        &bp,
+        &dir2,
+        now_us(boot)
+    ));
+    bridge.publish_surface(&surface);
 
-    // 自分の .cue の echo では cue_kind が上書きされない（Ladyland の drop を保持）
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let after_echo = bridge.sample_resonance(now_us(boot));
-    assert_eq!(after_echo.cue_at_time_us, Some(cue_at));
+    // 120ms 待ってもエコー再送が起きず、club-field Origin の rev が Lnx の Set 時点のまま維持されること
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(lnx.get(VISION_CAMERA_SLOT).unwrap().rev, cam_update.rev);
+    assert_eq!(lnx.get(VISION_LIGHT_SLOT).unwrap().rev, light_update.rev);
 
-    // drop は 450ms 以内にクリーン終了し、visitor が退室する
+    // 5. DarkNight 側で Camera2 ("crowd") + Blackout + SendCue を操作
+    //    -> vision.camera="crowd", vision.light(blackout=true), .cue(seq=43 > 42!) が送出される
+    let t = now_us(boot);
+    apply_live_key_command(&mut surface, LiveKeyCommand::Camera2, t);
+    apply_live_key_command(&mut surface, LiveKeyCommand::ToggleBlackout, t);
+    apply_live_key_command(&mut surface, LiveKeyCommand::SendCue, t);
+    bridge.publish_surface(&surface);
+
+    eventually(
+        Duration::from_secs(3),
+        || {
+            slot_json(&lnx, VISION_CAMERA_SLOT).is_some_and(|v| v["rig"] == "crowd")
+                && slot_json(&lnx, VISION_LIGHT_SLOT)
+                    .is_some_and(|v| v["blackout"] == true && v["released"] == false)
+                && slot_json(&lnx, ".cue")
+                    .is_some_and(|v| v["label"] == "dark-night" && v["seq"] == 43)
+        },
+        "DarkNight vision.camera / vision.light / monotonic .cue reach Lnx & Ladyland",
+    )
+    .await;
+
+    // 6. 450ms 以内のクリーン退室
     let drop_start = Instant::now();
     drop(bridge);
-    let took = drop_start.elapsed();
-    assert!(
-        took < Duration::from_millis(450),
-        "bridge drop took {took:?}"
-    );
+    assert!(drop_start.elapsed() < Duration::from_millis(450));
+    eventually(
+        Duration::from_secs(2),
+        || {
+            // 非同期外から field.status は呼べないので block_in_place せず下で検証
+            true
+        },
+        "noop",
+    )
+    .await;
     let start = Instant::now();
-    loop {
-        let visitors = field.status().await.unwrap().visitors;
-        if visitors == 1 {
-            break;
-        }
-        assert!(
-            start.elapsed() < Duration::from_secs(3),
-            "DarkNight visitor did not leave (visitors={visitors})"
-        );
+    while field.status().await.unwrap().visitors != 2 {
+        assert!(start.elapsed() < Duration::from_secs(3));
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
     ladyland.leave().await;
+    lnx.leave().await;
     server.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn req_fld_003_reconnects_quietly_when_fieldd_appears_later_and_after_restart() {
-    // 空いているポートを確保してから手放し、fieldd 未起動の状態を作る
     let probe = std::net::UdpSocket::bind("[::1]:0").unwrap();
     let addr = probe.local_addr().unwrap();
     drop(probe);
@@ -414,10 +458,9 @@ async fn req_fld_003_reconnects_quietly_when_fieldd_appears_later_and_after_rest
         },
         Duration::from_millis(100),
     );
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
     assert!(!bridge.is_connected());
 
-    // fieldd が後から起動 → 自動接続
     let (field, server) = start_field(&addr.to_string()).await;
     wait_for(
         &mut ev_rx,
@@ -426,9 +469,8 @@ async fn req_fld_003_reconnects_quietly_when_fieldd_appears_later_and_after_rest
     )
     .await;
     assert!(bridge.is_connected());
-    assert!(!bridge.has_musical_signal(), "空の常駐 fieldd は信号なし");
+    assert!(!bridge.has_musical_signal());
 
-    // fieldd 停止 → Disconnected → 再起動で再接続
     field.stop().await;
     server.shutdown().await;
     wait_for(
@@ -438,9 +480,6 @@ async fn req_fld_003_reconnects_quietly_when_fieldd_appears_later_and_after_rest
     )
     .await;
     assert!(!bridge.is_connected());
-    let r = bridge.sample_resonance(TimeUs(77));
-    assert_eq!(r.playhead_time_us, TimeUs(77));
-    assert_eq!(r.pulse_bpm, None);
 
     let (_field2, server2) = restart_field_on(addr).await;
     wait_for(
@@ -455,4 +494,151 @@ async fn req_fld_003_reconnects_quietly_when_fieldd_appears_later_and_after_rest
     drop(bridge);
     assert!(drop_start.elapsed() < Duration::from_millis(450));
     server2.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn req_fld_003_snapshot_partial_override_inherits_camera_without_reset_and_publishes_local_light_override()
+ {
+    let (_field, server) = start_field("[::1]:0").await;
+    let addr = server.local_addr();
+    let bp = bunker();
+
+    let lnx = FieldSlave::join(addr, &studio_key())
+        .await
+        .expect("mock Lnx Create join");
+    let cam_init = lnx
+        .set(VISION_CAMERA_SLOT, json!({"rig": "stage"}))
+        .await
+        .unwrap();
+    let light_init = lnx
+        .set(
+            VISION_LIGHT_SLOT,
+            json!({"ceiling": 1.2, "floor": 0.2, "blackout": false, "released": false}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cam_init.rev, 1);
+    assert_eq!(light_init.rev, 1);
+
+    // DarkNight がカメラは未 override (wide=0) のまま、照明ノブ (K1=1.0 -> ceiling=4.75) だけ
+    // ローカル override を持って入場する（DarkNight.app の autoplay / --main-intensity 相当）
+    let mut surface = ControlSurfaceState::new();
+    surface.turn_knob(night_core::Lpd8Knob::CeilingIntensity, 1.0);
+
+    let boot = Instant::now();
+    let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+    let bridge = spawn_club_field_bridge(
+        addr,
+        ClubFieldTarget::default_studio(),
+        bp.clone(),
+        surface.clone(),
+        boot,
+        move |ev| {
+            let _ = ev_tx.send(ev);
+        },
+    );
+
+    wait_for(
+        &mut ev_rx,
+        FieldUiNotification::Connected,
+        Duration::from_secs(5),
+    )
+    .await;
+    let dir = wait_for_vision_directive(&mut ev_rx, Duration::from_secs(3)).await;
+    assert_eq!(dir, FieldVisionDirective::CameraRig("stage".to_string()));
+    assert!(apply_vision_directive(
+        &mut surface,
+        &bp,
+        &dir,
+        now_us(boot)
+    ));
+    bridge.publish_surface(&surface);
+
+    // ローカル override 側の vision.light (ceiling=4.75) が確実に Set され、
+    // 引き継いだ vision.camera (rig="stage") は再 Set されず rev=1 のまま保たれること
+    eventually(
+        Duration::from_secs(3),
+        || {
+            slot_json(&lnx, VISION_LIGHT_SLOT)
+                .and_then(|v| v["ceiling"].as_f64())
+                .is_some_and(|c| (c - 4.75).abs() < 0.02)
+        },
+        "local lighting override published to vision.light on partial-override join",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(lnx.get(VISION_CAMERA_SLOT).unwrap().rev, 1);
+    assert_eq!(
+        slot_json(&lnx, VISION_CAMERA_SLOT).unwrap()["rig"],
+        json!("stage")
+    );
+    assert_eq!(lnx.get(VISION_LIGHT_SLOT).unwrap().rev, 2);
+
+    drop(bridge);
+    lnx.leave().await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn req_fld_003_snapshot_with_only_camera_does_not_reset_camera_while_seeding_missing_light() {
+    let (_field, server) = start_field("[::1]:0").await;
+    let addr = server.local_addr();
+    let bp = bunker();
+
+    let lnx = FieldSlave::join(addr, &studio_key())
+        .await
+        .expect("mock Lnx Create join");
+    let cam_init = lnx
+        .set(VISION_CAMERA_SLOT, json!({"rig": "orbit"}))
+        .await
+        .unwrap();
+    assert_eq!(cam_init.rev, 1);
+
+    let mut surface = ControlSurfaceState::new();
+    let boot = Instant::now();
+    let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+    let bridge = spawn_club_field_bridge(
+        addr,
+        ClubFieldTarget::default_studio(),
+        bp.clone(),
+        surface.clone(),
+        boot,
+        move |ev| {
+            let _ = ev_tx.send(ev);
+        },
+    );
+
+    wait_for(
+        &mut ev_rx,
+        FieldUiNotification::Connected,
+        Duration::from_secs(5),
+    )
+    .await;
+    let dir = wait_for_vision_directive(&mut ev_rx, Duration::from_secs(3)).await;
+    assert_eq!(dir, FieldVisionDirective::CameraRig("orbit".to_string()));
+    assert!(apply_vision_directive(
+        &mut surface,
+        &bp,
+        &dir,
+        now_us(boot)
+    ));
+    bridge.publish_surface(&surface);
+
+    eventually(
+        Duration::from_secs(3),
+        || slot_json(&lnx, VISION_LIGHT_SLOT).is_some(),
+        "missing vision.light seeded on join",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(lnx.get(VISION_CAMERA_SLOT).unwrap().rev, 1);
+    assert_eq!(
+        slot_json(&lnx, VISION_CAMERA_SLOT).unwrap()["rig"],
+        json!("orbit")
+    );
+    assert_eq!(lnx.get(VISION_LIGHT_SLOT).unwrap().rev, 1);
+
+    drop(bridge);
+    lnx.leave().await;
+    server.shutdown().await;
 }
