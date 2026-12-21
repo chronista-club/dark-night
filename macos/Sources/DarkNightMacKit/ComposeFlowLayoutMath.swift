@@ -3,6 +3,7 @@
 // 構図 X: Compose Center Node Flow の純粋 8pt 格子レイアウト導出
 
 import CoreGraphics
+import CreoUI
 import Foundation
 
 public enum ComposeNodeID: Hashable, Equatable, Sendable {
@@ -14,6 +15,19 @@ public enum ComposeNodeID: Hashable, Equatable, Sendable {
     case visionCamera
     case soundStem(BandPart)
     case fieldSSOT
+
+    public var creoIcon: CreoIconName {
+        switch self {
+        case .ceilingGrid: return .faders
+        case .floorAndFog: return .compass
+        case .pattern: return .code
+        case .cameraRig: return .crosshair
+        case .visionLight: return .sparkles
+        case .visionCamera: return .eye
+        case .soundStem(let part): return part.creoIcon
+        case .fieldSSOT: return .plugsConnected
+        }
+    }
 
     public var key: String {
         switch self {
@@ -171,10 +185,10 @@ public enum ComposeFlowLayoutMath {
         let col0Bottom = cameraRect.maxY
         let contentHeight = max(col0Bottom, col1Bottom) + marginY
 
-        // 列 2: 右端 ◈ FIELD SSOT 合流カード (全体を束ねる重心に 8pt スナップ配置)
+        // 列 2: 右端 FIELD SSOT 合流カード (全体を束ねる重心に 8pt スナップ配置)
         let fieldY = max(marginY, snap8((contentHeight - fieldCardHeight) * 0.5))
 
-        // ダクト 1 配線要求 (列1 の 6 本 -> 列2 ◈ FIELD の 6 入力ポート、8pt ピッチ整列)
+        // ダクト 1 配線要求 (列1 の 6 本 -> 列2 FIELD の 6 入力ポート、8pt ピッチ整列)
         let fieldPortBaseY = fieldY + 48
         let fieldPortStep: CGFloat = 28
 

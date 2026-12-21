@@ -1,7 +1,7 @@
 # 12. シン・Main Window (`SwiftUI + CreoUI`) — 5 動詞ステージ・静止起動 `Compose` 直交 Node Flow & `club-field` Principal 同期
 
 > **Status**: Active（実機目視確認待ち）
-> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 10 (`docs/spec/10-standalone-demo-and-i18n.md`), spec 11 (`docs/spec/11-club-field-resonance.md`), design 12 (`docs/design/12-shin-main-window-and-stages.md`), `mem_1CiDbnCiW33pxJQW5eHnut`, `mem_1CiCXmYmkiPEX9Fz33J2Vw`
+> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 10 (`docs/spec/10-standalone-demo-and-i18n.md`), spec 11 (`docs/spec/11-club-field-resonance.md`), design 12 (`docs/design/12-shin-main-window-and-stages.md`), `mem_1CiDbnCiW33pxJQW5eHnut`, `mem_1CiCXmYmkiPEX9Fz33J2Vw`, `mem_1CiFBbbFivLb24khkpd4qF`
 > **対象**: `crates/night-ffi/`, `macos/`, `scripts/build-app.sh`
 
 ## Abstract
@@ -16,7 +16,7 @@
 2. **`Ladyland` と同型の 5 動詞ステージによる認知コストゼロの往復**:
    - 音（1〜4人目：`Ladyland`）と空間（5人目：`DarkNight`）で演者の制作・演奏フェーズは同型であるため、左 `CURail` の 5 動詞（`Compose → Play → Mix → Edit → Produce`）および VP 方式のステージ専用目次 `L-Peek`・演奏ロック規律を `Ladyland` と統一する。
 3. **外部拡張性を備えた「構図 X」直交 Node Flow と `club-field` Principal 同期**:
-   - `DarkNight` を音の従属ビジュアライザにせず、左列に `DarkNight` 自身の空間ソース群（`Ceiling Grid` / `Floor & Fog` / `Pattern` / `Camera Rig`）、右端に `◈ FIELD #studio`（そこへ `Ladyland` の `Sound 4 Stems` 等の外部ピアが対等に合流する構図 X）を据えることで、将来の新規空間リグ追加や異種ピア合流を破綻なく受け止める。
+   - `DarkNight` を音の従属ビジュアライザにせず、左列に `DarkNight` 自身の空間ソース群（`Ceiling Grid` / `Floor & Fog` / `Pattern` / `Camera Rig`）、右端に `FIELD #studio`（そこへ `Ladyland` の `Sound 4 Stems` 等の外部ピアが対等に合流する構図 X）を据えることで、将来の新規空間リグ追加や異種ピア合流を破綻なく受け止める。
 
 ## Scope
 
@@ -49,7 +49,7 @@
 
 ### REQ-WIN-002: 構図 X `Compose` 直交 Node Flow レイアウトと 6pt 円弧ベンド配線
 **Acceptance Criteria:**
-- [x] `ComposeFlowLayoutMath` が左列 4 空間ソース（`Ceiling Grid`, `Floor & Fog`, `Pattern`, `Camera Rig`）→ 中列（`vision.light`, `vision.camera` ＋ `Sound 4 Stems` ピアカード群）→ 右列（`◈ FIELD` SSOT カード）の矩形とポートを 8pt 格子上で決定論的に導出する。
+- [x] `ComposeFlowLayoutMath` が左列 4 空間ソース（`Ceiling Grid`, `Floor & Fog`, `Pattern`, `Camera Rig`）→ 中列（`vision.light`, `vision.camera` ＋ `Sound 4 Stems` ピアカード群）→ 右列（`FIELD` SSOT カード）の矩形とポートを 8pt 格子上で決定論的に導出する。
 - [x] `FlowCableRouter` が全ケーブルを水平・半径 6pt 円弧ベンド・垂直線分のみの直交ハーネスで配線し、同一ダクト内の重なり区間に 6pt 以上の独立縦レーンを割り当てる（斜め線ゼロ）。
 
 ### REQ-WIN-003: `club-field` Principal `ConnectedSlave` と `FieldSSOTSnapshot` 双方向同期
@@ -63,6 +63,12 @@
 - [x] `scripts/build-app.sh` が `DarkNight.app` を署名付きで生成し、`DarkNight.app/Contents/MacOS/dark-night --check` が正常終了する。
 - [ ] 実機ウィンドウでの `Compose` 静止起動・5 動詞遷移・`#studio` 同期の目視確認（**実機確認待ち**）。
 
+### REQ-WIN-005: カラー絵文字ゼロと `CreoUI` (`CreoIcon` / `CreoIconName`) モノクロベクタアイコン統一
+**Acceptance Criteria:**
+- [x] 左右 `CURail`・`upEdge` グローバルステージバー・`Compose` 直交 Node Flow 全 11 カード・L-Peek / R-Peek インスペクタのアイコンがすべて `CreoUI` の `CreoIcon` (`CreoIconName`) ベクタシェイプ（`.foregroundStyle(...)` によるテーマ／パート色ティント付き）で描画され、アイコン単独コントロールに多言語 `.accessibilityLabel` が付与されている。
+- [x] `macos/Sources/` 配下の全 `.swift` ファイルにカラー絵文字（`isEmojiPresentation`・`VS16` `U+FE0F`・`Keycap` `U+20E3`・`U+1F000` 以上の SMP 絵文字）が 1 文字も含まれないことが単体テストで機械検証される。
+
 ## Status log
 
 - 2026-12-21: 初版 Draft 作成（`mem_1CiDbnCiW33pxJQW5eHnut`）。
+- 2026-12-22: `REQ-WIN-005`（カラー絵文字廃止・`CreoIcon` ベクタアイコン統一）を追加（`mem_1CiFBbbFivLb24khkpd4qF`）。

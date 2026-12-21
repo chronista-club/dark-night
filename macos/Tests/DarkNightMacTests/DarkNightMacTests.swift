@@ -1,7 +1,8 @@
-// Action: mem_1CiDbnCiW33pxJQW5eHnut
-// Spec: docs/spec/12-shin-main-window-and-stages.md (REQ-WIN-001..REQ-WIN-004)
+// Action: mem_1CiDbnCiW33pxJQW5eHnut, mem_1CiFBbbFivLb24khkpd4qF
+// Spec: docs/spec/12-shin-main-window-and-stages.md (REQ-WIN-001..REQ-WIN-005)
 
 import CoreGraphics
+import CreoUI
 import Foundation
 import Testing
 import UnisonClient
@@ -284,5 +285,58 @@ struct DarkNightMacTests {
         )
         #expect(engine.isBlackout)
         #expect(abs(engine.effectiveKnob(1) - 1.0) < 1e-4)
+    }
+
+    // MARK: - REQ-WIN-005: カラー絵文字ゼロ & CreoUI (CreoIconName) ベクタアイコン統一
+
+    @Test func reqWin005CreoUiIconsReplaceAllColorEmojis() throws {
+        for stage in WorkspaceStage.allCases {
+            #expect(!stage.creoIcon.path.isEmpty)
+        }
+        for tab in RightInspectorTab.allCases {
+            #expect(!tab.creoIcon.path.isEmpty)
+        }
+        for part in BandPart.allCases {
+            #expect(!part.creoIcon.path.isEmpty)
+        }
+        let allNodes: [ComposeNodeID] = [
+            .ceilingGrid, .floorAndFog, .pattern, .cameraRig,
+            .visionLight, .visionCamera, .fieldSSOT,
+        ] + BandPart.allCases.map(ComposeNodeID.soundStem)
+        for node in allNodes {
+            #expect(!node.creoIcon.path.isEmpty)
+        }
+
+        // macos/Sources 配下の全 Swift ファイルにカラー絵文字が 1 文字も残っていないことを機械検証
+        // (`isEmojiPresentation == false` でも AppleColorEmojiUI にフォールバックする SMP emoji U+1F000.. や VS16 U+FE0F / Keycap U+20E3 を網羅)
+        let isColorEmojiScalar: (Unicode.Scalar) -> Bool = { scalar in
+            scalar.properties.isEmojiPresentation
+                || scalar.value == 0xFE0F
+                || scalar.value == 0x20E3
+                || (scalar.properties.isEmoji && scalar.value >= 0x1F000)
+        }
+        #expect("🏛".unicodeScalars.contains(where: isColorEmojiScalar))
+        #expect("⚠️".unicodeScalars.contains(where: isColorEmojiScalar))
+        #expect("🎸".unicodeScalars.contains(where: isColorEmojiScalar))
+        #expect(!"▶".unicodeScalars.contains(where: isColorEmojiScalar))
+        #expect(!"■".unicodeScalars.contains(where: isColorEmojiScalar))
+
+        let sourcesDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources")
+        let enumerator = try #require(FileManager.default.enumerator(at: sourcesDir, includingPropertiesForKeys: nil))
+        var swiftFileCount = 0
+        for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+            swiftFileCount += 1
+            let text = try String(contentsOf: fileURL, encoding: .utf8)
+            let offending = text.unicodeScalars.filter(isColorEmojiScalar)
+            #expect(
+                offending.isEmpty,
+                "Color emoji found in \(fileURL.lastPathComponent): \(offending.map(String.init))"
+            )
+        }
+        #expect(swiftFileCount >= 10)
     }
 }

@@ -15,13 +15,13 @@ public enum WorkspaceStage: String, CaseIterable, Codable, Identifiable, Sendabl
     public var id: String { rawValue }
     public var route: String { "/\(rawValue)" }
 
-    public var icon: String {
+    public var creoIcon: CreoIconName {
         switch self {
-        case .compose: return "point.3.connected.trianglepath.dotted"
-        case .play: return "sparkles.tv"
-        case .mix: return "slider.vertical.3"
-        case .edit: return "timeline.selection"
-        case .produce: return "film.stack"
+        case .compose: return .treeStructure
+        case .play: return .play
+        case .mix: return .faders
+        case .edit: return .code
+        case .produce: return .record
         }
     }
 
@@ -91,11 +91,11 @@ public enum RightInspectorTab: String, CaseIterable, Codable, Identifiable, Send
         self == .log ? .bottom : .top
     }
 
-    public var icon: String {
+    public var creoIcon: CreoIconName {
         switch self {
-        case .inspector: return "slider.horizontal.3"
-        case .lpd8: return "square.grid.4x3.fill"
-        case .log: return "text.alignleft"
+        case .inspector: return .sliders
+        case .lpd8: return .devices
+        case .log: return .terminal
         }
     }
 
