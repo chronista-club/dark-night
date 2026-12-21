@@ -54,21 +54,21 @@ flowchart TB
 
 ### 2. 構図 X `Compose` 直交 Node Flow (`ComposeFlowLayoutMath.swift` & `FlowCableRouter.swift`)
 - すべてのカード原点・寸法は **8pt 格子** 上で純粋関数として導出し、手動ドラッグ自由配置は持たない（同じ状態からは常に同じ美しい図面になる）。
-- **3 列 + 2 縦ダクト構成（左 → 右）**:
+- **3 列 + 2 縦ダクト構成（左 → 右、全ノードに `CreoUI` の `CreoIcon` ベクタアイコンを使用しカラー絵文字は一切使用しない）**:
   - **列 0（`DarkNight` 空間ソースコンテナ 4 基）**:
-    1. `🏛 Ceiling Grid`（天井 112 パネル・5 色 HDR：`Ceiling Intensity`, `Grid Density`, `Accent Mix`, `Color Temp`）
-    2. `🪨 Floor & Fog`（コンクリート床反射・モノリス：`Floor Reflection`, `Master Dimmer`）
-    3. `✨ Pattern (Luau)`（現在選択中の `.luau` パターン名または `Origin Bypass`、`Resonance Blend`）
-    4. `🎥 Camera Rig`（4 カット `wide` / `crowd` / `stage` / `orbit` ＋ `Camera Orbit`）
+    1. `Ceiling Grid`（`CreoIcon(.faders)`、天井 112 パネル・5 色 HDR：`Ceiling Intensity`, `Grid Density`, `Accent Mix`, `Color Temp`）
+    2. `Floor & Fog`（`CreoIcon(.compass)`、コンクリート床反射・モノリス：`Floor Reflection`, `Master Dimmer`）
+    3. `Pattern (Luau)`（`CreoIcon(.code)`、現在選択中の `.luau` パターン名または `Origin Bypass`、`Resonance Blend`）
+    4. `Camera Rig`（`CreoIcon(.crosshair)`、4 カット `wide` / `crowd` / `stage` / `orbit` ＋ `Camera Orbit`）
   - **ダクト 0**（6pt レーンピッチ・半径 6pt 円弧ベンド直交配線）：
-    - `Ceiling Grid`, `Floor & Fog`, `Pattern` ──▶ `💡 vision.light`
-    - `Camera Rig` ──▶ `🎥 vision.camera`
+    - `Ceiling Grid`, `Floor & Fog`, `Pattern` ──▶ `vision.light`
+    - `Camera Rig` ──▶ `vision.camera`
   - **列 1（Vision 送出バス 2 基 ＋ ピア流入 `Sound 4 Stems` 4 基）**:
-    - 上段：`💡 vision.light`（Field SSOT 上の `ceiling`, `floor`, `blackout` / `released`, `rev`）、`🎥 vision.camera`（Field SSOT 上の `rig`, `rev`）
-    - 下段：`🎸 sound.guitar`, `🎸 sound.bass`, `🥁 sound.drums`, `🎹 sound.kbd`（`Ladyland` が Field に置いた 4 ステムのライブバー・`active`・`voices`・`muted`）
+    - 上段：`vision.light`（`CreoIcon(.sparkles)`、Field SSOT 上の `ceiling`, `floor`, `blackout` / `released`, `rev`）、`vision.camera`（`CreoIcon(.eye)`、Field SSOT 上の `rig`, `rev`）
+    - 下段：`sound.guitar` (`CreoIcon(.star)`), `sound.bass` (`CreoIcon(.magnet)`), `sound.drums` (`CreoIcon(.record)`), `sound.kbd` (`CreoIcon(.pianoKeys)`)（`Ladyland` が Field に置いた 4 ステムのライブバー・`active`・`voices`・`muted`）
   - **ダクト 1**（6pt 円弧ベンド直交合流）：
-    - `vision.light`, `vision.camera`, および `sound.{guitar,bass,drums,kbd}` の全 6 本が整然と右端 `◈ FIELD` へ合流する。
-  - **列 2（右端 SSOT 合流：`◈ FIELD` カード）**:
+    - `vision.light`, `vision.camera`, および `sound.{guitar,bass,drums,kbd}` の全 6 本が整然と右端 `FIELD` へ合流する。
+  - **列 2（右端 SSOT 合流：`FIELD` カード、`CreoIcon(.plugsConnected)`）**:
     - `#studio`（または `@<owner>#<name>`）＋ 4 段階スコープバッジ（`Loopback` / `LAN` / `Hub Shared` / `Hub Public`）＋ 接続ランプ ＋ `.pulse`（BPM / Playing）＋ 最新 `.cue`（`#seq kind · label`）＋ Quick Cue 送出ボタン群（`Drop / Build / Break / Pulse`）。
 
 ### 3. `club-field` 双方向 Slave 同期とエコー抑止 (`DarkNightFieldLink.swift`)

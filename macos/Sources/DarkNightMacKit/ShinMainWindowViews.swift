@@ -155,7 +155,7 @@ private struct InnerShellView: View {
         WorkspaceStage.allCases.enumerated().map { idx, stage in
             CURailDef(
                 id: stage.rawValue,
-                systemImage: stage.icon,
+                icon: { AnyView(CreoIcon(stage.creoIcon, size: CreoUITokens.typographyIconXs)) },
                 labelKey: stage.localizedTitle(in: language),
                 route: stage.route,
                 order: idx,
@@ -179,7 +179,7 @@ private struct InnerShellView: View {
         RightInspectorTab.allCases.enumerated().map { idx, tab in
             CURailDef(
                 id: tab.rawValue,
-                systemImage: tab.icon,
+                icon: { AnyView(CreoIcon(tab.creoIcon, size: CreoUITokens.typographyIconXs)) },
                 labelKey: tab.localizedTitle(in: language),
                 route: tab.route,
                 order: idx,
@@ -230,8 +230,8 @@ private struct GlobalStageBarView: View {
                 appState.shell.navigateLeftRail(route: stage.route)
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: stage.icon)
-                        .font(.system(size: 11, weight: .semibold))
+                    CreoIcon(stage.creoIcon, size: 12)
+                        .foregroundStyle(stagePeekOpen ? theme.brandPrimary : theme.textPrimary)
                     Text(stage.localizedTitle(in: language))
                         .font(DarkNightFont.caption.bold())
                 }
@@ -260,7 +260,9 @@ private struct GlobalStageBarView: View {
                 Circle()
                     .fill(fieldLink.connected ? theme.semanticSuccessText : theme.textTertiary.opacity(0.45))
                     .frame(width: 7, height: 7)
-                Text("◈ \(fieldLink.config.target.canonical)")
+                CreoIcon(.plugsConnected, size: 12)
+                    .foregroundStyle(fieldLink.connected ? theme.brandPrimary : theme.textTertiary)
+                Text(fieldLink.config.target.canonical)
                     .font(DarkNightFont.caption.bold())
                     .foregroundColor(theme.textPrimary)
                 if let bpm = ssot.pulse?.bpm {
@@ -280,12 +282,16 @@ private struct GlobalStageBarView: View {
 
             // Camera & Quick Performance Actions
             HStack(spacing: 4) {
-                Text("🎥 \(appState.activeCameraRig)")
-                    .font(DarkNightFont.captionNumber)
-                    .foregroundColor(theme.brandSecondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(theme.surfaceBgSubtle))
+                HStack(spacing: 4) {
+                    CreoIcon(.eye, size: 12)
+                        .foregroundStyle(theme.brandSecondary)
+                    Text(appState.activeCameraRig)
+                        .font(DarkNightFont.captionNumber)
+                        .foregroundColor(theme.brandSecondary)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(theme.surfaceBgSubtle))
 
                 Button {
                     appState.toggleBlackout()
@@ -371,12 +377,12 @@ private struct GlobalStageBarView: View {
                     }
                 }
             } label: {
-                Image(systemName: "paintpalette")
-                    .font(.system(size: 12))
-                    .foregroundColor(theme.textSecondary)
+                CreoIcon(.palette, size: 14)
+                    .foregroundStyle(theme.textSecondary)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
+            .accessibilityLabel(language.text("Theme & Appearance", "テーマと外観", "Thema & Darstellung"))
 
             Menu {
                 ForEach(AppLanguage.allCases) { option in
@@ -421,21 +427,20 @@ private struct LeftStagePeekView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Image(systemName: stage.icon)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(theme.brandPrimary)
+                    CreoIcon(stage.creoIcon, size: 13)
+                        .foregroundStyle(theme.brandPrimary)
                     Text(stage.localizedTitle(in: language))
                         .font(DarkNightFont.deskHeading)
                         .foregroundColor(theme.textPrimary)
                     Spacer()
                     Button(action: onCollapse) {
-                        Image(systemName: "sidebar.leading")
-                            .font(.system(size: 11))
-                            .foregroundColor(theme.textSecondary)
+                        CreoIcon(.sidebarLeft, size: 12)
+                            .foregroundStyle(theme.textSecondary)
                             .frame(width: 22, height: 22)
                             .background(RoundedRectangle(cornerRadius: CreoUITokens.radiusXs).fill(theme.surfaceBgSubtle))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(language.text("Collapse Stage Panel", "ステージパネルを折りたたむ", "Bühnenleiste einklappen"))
                 }
                 Text(stage.localizedTooltip(in: language))
                     .font(DarkNightFont.deskCaption)
@@ -469,13 +474,13 @@ private struct LeftStagePeekView: View {
 
     private var composeOutline: some View {
         let nodes: [(ComposeNodeID, String)] = [
-            (.ceilingGrid, "🏛 Ceiling Grid (112 HDR)"),
-            (.floorAndFog, "🪨 Floor & Fog"),
-            (.pattern, "✨ Pattern (\(appState.activePatternTitle))"),
-            (.cameraRig, "🎥 Camera (\(appState.activeCameraRig))"),
-            (.visionLight, "💡 vision.light"),
-            (.visionCamera, "🎥 vision.camera"),
-            (.fieldSSOT, "◈ FIELD \(appState.fieldLink.config.target.canonical)"),
+            (.ceilingGrid, "Ceiling Grid (112 HDR)"),
+            (.floorAndFog, "Floor & Fog"),
+            (.pattern, "Pattern (\(appState.activePatternTitle))"),
+            (.cameraRig, "Camera (\(appState.activeCameraRig))"),
+            (.visionLight, "vision.light"),
+            (.visionCamera, "vision.camera"),
+            (.fieldSSOT, "FIELD \(appState.fieldLink.config.target.canonical)"),
         ]
         return VStack(alignment: .leading, spacing: 5) {
             Text(language.text("SPACE & FIELD NODES", "空間・FIELD ノード目次", "RAUM- & FIELD-KNOTEN"))
@@ -487,16 +492,21 @@ private struct LeftStagePeekView: View {
                     appState.selectedComposeNode = id
                     appState.shell.openInspector()
                 } label: {
-                    Text(label)
-                        .font(DarkNightFont.deskBody)
-                        .foregroundColor(selected ? theme.brandPrimary : theme.textPrimary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: CreoUITokens.radiusS)
-                                .fill(selected ? theme.brandPrimarySubtle : theme.surfaceBgSubtle)
-                        )
+                    HStack(spacing: 6) {
+                        CreoIcon(id.creoIcon, size: 12)
+                            .foregroundStyle(selected ? theme.brandPrimary : theme.textSecondary)
+                        Text(label)
+                            .font(DarkNightFont.deskBody)
+                            .foregroundColor(selected ? theme.brandPrimary : theme.textPrimary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: CreoUITokens.radiusS)
+                            .fill(selected ? theme.brandPrimarySubtle : theme.surfaceBgSubtle)
+                    )
                 }
                 .buttonStyle(.plain)
             }
@@ -617,9 +627,8 @@ private struct RightInspectorPeekView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Image(systemName: tab.icon)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(theme.brandPrimary)
+                CreoIcon(tab.creoIcon, size: 13)
+                    .foregroundStyle(theme.brandPrimary)
                 Text(tab.localizedTitle(in: language))
                     .font(DarkNightFont.deskHeading)
                     .foregroundColor(theme.textPrimary)
@@ -694,11 +703,14 @@ private struct RightInspectorPeekView: View {
                 Button {
                     appState.selectCameraRig(rig)
                 } label: {
-                    HStack {
-                        Text("🎥 \(rig)").font(DarkNightFont.deskBody)
+                    HStack(spacing: 6) {
+                        CreoIcon(.eye, size: 12)
+                            .foregroundStyle(appState.activeCameraRig == rig ? theme.brandSecondary : theme.textSecondary)
+                        Text(rig).font(DarkNightFont.deskBody)
                         Spacer()
                         if appState.activeCameraRig == rig {
-                            Image(systemName: "checkmark").foregroundColor(theme.brandSecondary)
+                            CreoIcon(.check, size: 12)
+                                .foregroundStyle(theme.brandSecondary)
                         }
                     }
                     .foregroundColor(theme.textPrimary)
@@ -706,13 +718,18 @@ private struct RightInspectorPeekView: View {
                     .background(RoundedRectangle(cornerRadius: CreoUITokens.radiusS).fill(theme.surfaceBgSubtle))
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(appState.activeCameraRig == rig ? .isSelected : [])
             }
             knobSliderRow(6)
         case .soundStem(let part):
             let stem = fieldLink.ssot.stems[part]
-            Text("\(part.iconEmoji) \(part.displayTitle) (\(part.slotName))")
-                .font(DarkNightFont.deskHeading)
-                .foregroundColor(theme.textPrimary)
+            HStack(spacing: 6) {
+                CreoIcon(part.creoIcon, size: 13)
+                    .foregroundStyle(part.accentColor)
+                Text("\(part.displayTitle) (\(part.slotName))")
+                    .font(DarkNightFont.deskHeading)
+                    .foregroundColor(theme.textPrimary)
+            }
             Text("Active: \(stem?.active ?? "–")")
                 .font(DarkNightFont.deskBody)
                 .foregroundColor(theme.textSecondary)
@@ -723,9 +740,13 @@ private struct RightInspectorPeekView: View {
                 .font(DarkNightFont.deskNumber)
                 .foregroundColor(part.accentColor)
         case .fieldSSOT:
-            Text("◈ FIELD (\(fieldLink.config.target.canonical))")
-                .font(DarkNightFont.deskHeading)
-                .foregroundColor(theme.textPrimary)
+            HStack(spacing: 6) {
+                CreoIcon(.plugsConnected, size: 13)
+                    .foregroundStyle(theme.brandPrimary)
+                Text("FIELD (\(fieldLink.config.target.canonical))")
+                    .font(DarkNightFont.deskHeading)
+                    .foregroundColor(theme.textPrimary)
+            }
             Text("Endpoint: \(fieldLink.config.address.canonical)")
                 .font(DarkNightFont.deskCaption)
                 .foregroundColor(theme.textSecondary)

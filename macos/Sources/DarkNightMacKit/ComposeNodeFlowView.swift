@@ -96,7 +96,7 @@ public struct ComposeNodeFlowView: View {
         case .ceilingGrid:
             spatialSourceCard(
                 card: card,
-                emoji: "🏛",
+                icon: .faders,
                 title: language.text("Ceiling Grid", "天井グリッド", "Deckenraster"),
                 badge: "112 HDR",
                 detail: "Ceil \(input.ceilingPct)% · Dens \(input.densityPct)% · Acc \(input.accentPct)%",
@@ -106,7 +106,7 @@ public struct ComposeNodeFlowView: View {
         case .floorAndFog:
             spatialSourceCard(
                 card: card,
-                emoji: "🪨",
+                icon: .compass,
                 title: language.text("Floor & Fog", "床面反射・空間霧", "Boden & Nebel"),
                 badge: "Bunker",
                 detail: input.blackout
@@ -137,7 +137,7 @@ public struct ComposeNodeFlowView: View {
 
     private func spatialSourceCard(
         card: ComposeCardFrame,
-        emoji: String,
+        icon: CreoIconName,
         title: String,
         badge: String,
         detail: String,
@@ -149,8 +149,9 @@ public struct ComposeNodeFlowView: View {
             selectNode(card.id)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 5) {
-                    Text(emoji).font(DarkNightFont.deskBody)
+                HStack(spacing: 6) {
+                    CreoIcon(icon, size: 14)
+                        .foregroundStyle(card.isSelected ? theme.brandPrimary : theme.textSecondary)
                     Text(title)
                         .font(DarkNightFont.deskHeading)
                         .foregroundColor(theme.textPrimary)
@@ -195,20 +196,31 @@ public struct ComposeNodeFlowView: View {
     private func patternSourceCard(card: ComposeCardFrame, input: ComposeFlowInput) -> some View {
         let shape = RoundedRectangle(cornerRadius: CreoUITokens.radiusM)
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Text("✨").font(DarkNightFont.deskBody)
+            HStack(spacing: 6) {
+                CreoIcon(.code, size: 14)
+                    .foregroundStyle(card.isSelected ? theme.brandPrimary : theme.textSecondary)
                 Text(language.text("Pattern (Luau)", "パターン (Luau)", "Muster (Luau)"))
                     .font(DarkNightFont.deskHeading)
                     .foregroundColor(theme.textPrimary)
                 Spacer(minLength: 4)
-                Button("◀") { appState.stepPattern(delta: -1) }
-                    .font(DarkNightFont.chipBold)
-                    .buttonStyle(.plain)
-                    .foregroundColor(theme.textSecondary)
-                Button("▶") { appState.stepPattern(delta: 1) }
-                    .font(DarkNightFont.chipBold)
-                    .buttonStyle(.plain)
-                    .foregroundColor(theme.textSecondary)
+                Button {
+                    appState.stepPattern(delta: -1)
+                } label: {
+                    CreoIcon(.chevronLeft, size: 11)
+                        .foregroundStyle(theme.textSecondary)
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(language.text("Previous Pattern", "前のパターン", "Vorheriges Muster"))
+                Button {
+                    appState.stepPattern(delta: 1)
+                } label: {
+                    CreoIcon(.chevronRight, size: 11)
+                        .foregroundStyle(theme.textSecondary)
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(language.text("Next Pattern", "次のパターン", "Nächstes Muster"))
             }
             HStack(spacing: 6) {
                 Text(input.patternTitle)
@@ -248,8 +260,9 @@ public struct ComposeNodeFlowView: View {
     private func cameraSourceCard(card: ComposeCardFrame, input: ComposeFlowInput) -> some View {
         let shape = RoundedRectangle(cornerRadius: CreoUITokens.radiusM)
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Text("🎥").font(DarkNightFont.deskBody)
+            HStack(spacing: 6) {
+                CreoIcon(.crosshair, size: 14)
+                    .foregroundStyle(card.isSelected ? theme.brandSecondary : theme.textSecondary)
                 Text(language.text("Camera Rig", "カメラリグ", "Kamera-Rig"))
                     .font(DarkNightFont.deskHeading)
                     .foregroundColor(theme.textPrimary)
@@ -320,8 +333,9 @@ public struct ComposeNodeFlowView: View {
             selectNode(card.id)
         } label: {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) {
-                    Text(isCamera ? "🎥" : "💡").font(DarkNightFont.chip)
+                HStack(spacing: 5) {
+                    CreoIcon(isCamera ? .eye : .sparkles, size: 12)
+                        .foregroundStyle(isCamera ? theme.brandSecondary : theme.brandPrimary)
                     Text(slotName)
                         .font(DarkNightFont.chipBold)
                         .foregroundColor(theme.textSecondary)
@@ -362,7 +376,9 @@ public struct ComposeNodeFlowView: View {
             selectNode(card.id)
         } label: {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
+                    CreoIcon(part.creoIcon, size: 11)
+                        .foregroundStyle(part.accentColor)
                     Text(part.shortTitle)
                         .font(DarkNightFont.chipBold)
                         .foregroundColor(part.accentColor)
@@ -416,7 +432,9 @@ public struct ComposeNodeFlowView: View {
 
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 5) {
-                Text("◈ FIELD")
+                CreoIcon(.plugsConnected, size: 13)
+                    .foregroundStyle(theme.brandPrimary)
+                Text("FIELD")
                     .font(DarkNightFont.chipBold)
                     .foregroundColor(theme.brandPrimary)
                 Text(input.fieldTarget)

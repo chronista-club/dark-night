@@ -2,6 +2,7 @@
 // Spec: docs/spec/12-shin-main-window-and-stages.md (REQ-WIN-003)
 // club-field (#studio) Principal アドレス・4段階スコープ・FieldSSOTSnapshot 投影・エコーループ抑止プランナ
 
+import CreoUI
 import Foundation
 import SwiftUI
 import UnisonClient
@@ -33,12 +34,12 @@ public enum BandPart: String, CaseIterable, Codable, Identifiable, Sendable {
         }
     }
 
-    public var iconEmoji: String {
+    public var creoIcon: CreoIconName {
         switch self {
-        case .guitar: return "🎸"
-        case .bass: return "🎸"
-        case .drums: return "🥁"
-        case .kbd: return "🎹"
+        case .guitar: return .star
+        case .bass: return .magnet
+        case .drums: return .record
+        case .kbd: return .pianoKeys
         }
     }
 
