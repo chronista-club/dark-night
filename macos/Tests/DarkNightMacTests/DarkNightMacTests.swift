@@ -134,6 +134,42 @@ struct DarkNightMacTests {
         #expect(ClubFieldTarget("@#studio") == nil)
         #expect(ClubFieldTarget("#a#b") == nil)
 
+        // presence.List 自動検出と明示ターゲット固定の解決契約
+        let autoCfg = ClubFieldConfig.resolve(arguments: ["dark-night"], environment: [:])
+        #expect(autoCfg.enabled)
+        #expect(autoCfg.isAutoDiscover)
+        #expect(autoCfg.pinnedTarget == nil)
+        #expect(autoCfg.target == .defaultStudio)
+
+        let pinnedEnvCfg = ClubFieldConfig.resolve(
+            arguments: ["dark-night"],
+            environment: ["DARK_NIGHT_FIELD_TARGET": "@anycreative#hq"]
+        )
+        #expect(!pinnedEnvCfg.isAutoDiscover)
+        #expect(pinnedEnvCfg.pinnedTarget?.canonical == "@anycreative#hq")
+        #expect(pinnedEnvCfg.target.canonical == "@anycreative#hq")
+
+        let pinnedCliCfg = ClubFieldConfig.resolve(
+            arguments: ["dark-night", "--field", "#hq"],
+            environment: ["DARK_NIGHT_FIELD_TARGET": "@anycreative#hq"]
+        )
+        #expect(!pinnedCliCfg.isAutoDiscover)
+        #expect(pinnedCliCfg.pinnedTarget?.canonical == "#hq")
+
+        // presence.List 応答の自動選択: owner == "" (#hq) 最優先、無ければ fields[0]、空/不正なら nil
+        let discoveredLocal = ClubFieldProtocol.parseAndSelectListedField(
+            Data(#"{"fields":[{"owner":"anycreative","name":"shared"},{"owner":"","name":"hq"}]}"#.utf8)
+        )
+        #expect(discoveredLocal?.canonical == "#hq")
+
+        let discoveredFirstOwned = ClubFieldProtocol.parseAndSelectListedField(
+            Data(#"{"fields":[{"owner":"","name":"bad name"},{"owner":"anycreative","name":"hq"}]}"#.utf8)
+        )
+        #expect(discoveredFirstOwned?.canonical == "@anycreative#hq")
+
+        #expect(ClubFieldProtocol.parseAndSelectListedField(Data(#"{"fields":[]}"#.utf8)) == nil)
+        #expect(ClubFieldProtocol.parseAndSelectListedField(Data("invalid".utf8)) == nil)
+
         // FieldSSOTSnapshot 投影 & muted 除外のエネルギー合成
         let slots: [String: SlotState] = [
             "sound.guitar": SlotState(

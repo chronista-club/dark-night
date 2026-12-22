@@ -66,7 +66,7 @@ struct Cli {
     #[arg(long)]
     no_burst: bool,
 
-    /// club-field to join as a FieldSlave (`#<name>` or `@<owner>#<name>`; env DARK_NIGHT_FIELD_TARGET, default `#studio`)
+    /// club-field to join as a FieldSlave (`#<name>` or `@<owner>#<name>`; env DARK_NIGHT_FIELD_TARGET; auto-discovers via presence.List when omitted, `#studio` fallback)
     #[arg(long, value_name = "TARGET")]
     field: Option<night_core::ClubFieldTarget>,
 
@@ -161,7 +161,7 @@ mod macos_window {
         BurstBridgeHandle, BurstUiNotification, spawn_floor_burst_bridge,
     };
     use dark_night::field_bridge::{
-        FieldBridgeHandle, FieldUiNotification, resolve_field_config, spawn_club_field_bridge,
+        FieldBridgeHandle, FieldUiNotification, resolve_field_config, spawn_club_field_bridge_auto,
     };
     use dark_night::lnx_bridge::{BridgeUiNotification, LnxBridgeHandle, spawn_lnx_lpd8_bridge};
     use dark_night::prefs::{load_user_prefs_or_default, save_user_prefs};
@@ -507,6 +507,7 @@ mod macos_window {
                     }
                 }
                 LiveAppEvent::Field(FieldUiNotification::Connected) => {
+                    self.field_target = self.field_bridge.target_canonical();
                     self.field_connected = true;
                     self.field_signal_shown = self.field_has_signal();
                     if let Some(win) = &self.window {
@@ -950,9 +951,9 @@ mod macos_window {
         let field_target = field_config.target.canonical();
         let field_bridge = if field_config.enabled {
             let proxy_field = event_loop.create_proxy();
-            spawn_club_field_bridge(
+            spawn_club_field_bridge_auto(
                 field_config.addr,
-                field_config.target.clone(),
+                field_config.pinned_target.clone(),
                 blueprint.clone(),
                 surface.clone(),
                 boot_instant,

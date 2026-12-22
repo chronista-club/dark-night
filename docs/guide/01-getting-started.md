@@ -15,7 +15,7 @@
 - Khronos Slang CLI `slangc`（`PATH` 上、または環境変数 `SLANGC` でパス指定）
 - （任意・実機コントローラ利用時）`lnx-server` 常駐環境 + `AKAI LPD8 mk2`（`lnx` の `gear "lpd8"` 経由で自動接続。物理 CoreMIDI 直読みは行わない）
 - （任意・バンド共鳴利用時）`floor-burst server`（既定 `127.0.0.1:7880`。未起動でも単体で動作し、起動すれば自動接続して `FloorBurst:LIVE` になる）
-- （任意・Field 共鳴利用時）`club-field` の常駐 `fieldd`（既定 `[::1]:7879`、Field `#studio`。未起動でも単体で動作し、5 秒間隔で静かに再試行して、起動すれば自動で入場して `Field:#studio` になる）
+- （任意・Field 共鳴利用時）`club-field` の常駐 `fieldd`（既定 `[::1]:7879`、ホスト中の `#hq` 等を `presence.List` で自動検出。未起動でも単体で動作し、5 秒間隔で静かに再試行して、起動すれば自動で入場して `Field:#hq` になる）
 
 ## Usage
 
@@ -34,7 +34,7 @@ swift test --package-path macos
 
 - **静止起動と 5 動詞ステージ（`Compose / Play / Mix / Edit / Produce`）**:
   - `DarkNight.app` を開くと、**1stView = `Compose`** が **静止状態**（Story 自動再生 OFF・`Demo:124BPM` OFF）で立ち上がる。
-  - Principal 接続として常駐 `club-field`（既定 `[::1]:7879` / `#studio`）へ `ConnectedSlave` 入場し、Center 中央の **構図 X 直交 Node Flow キャンバス**（`Ceiling Grid` / `Floor & Fog` / `Pattern` / `Camera Rig` ──▶ `vision.{light,camera}` ──▶ `FIELD #studio` ◀── `Ladyland` の `sound.*` 4 ステム）でリアルタイムに SSOT 状態を確認・操作できる。
+  - Principal 接続として常駐 `club-field`（既定 `[::1]:7879`、`presence.List` により手元 `#hq` 等へ自動追従）へ `ConnectedSlave` 入場し、Center 中央の **構図 X 直交 Node Flow キャンバス**（`Ceiling Grid` / `Floor & Fog` / `Pattern` / `Camera Rig` ──▶ `vision.{light,camera}` ──▶ `FIELD #hq` ◀── `Ladyland` の `sound.*` 4 ステム）でリアルタイムに SSOT 状態を確認・操作できる。
   - 左 `CURail` から **`Play`**（生 Metal EDR フルステージ即興演奏・破壊的編集ロック ON）、**`Mix`**（8ch 調光フェーダー卓）、**`Edit`**（Luau パターン＆Story 試運転＋`Demo:124BPM` テスト信号トグル）、**`Produce`**（1080p PNG スチル撮影・EDR ヘッドルーム監査・Apple Vision Pro `DNVP` 送出）を切り替えられる。
 
 ### 1. Rust CLI ライブ試奏ウィンドウ・ヘッドレス書き出し（`crates/dark-night`）
@@ -54,8 +54,8 @@ cargo run --release -p dark-night -- --patterns-dir ./patterns
 # Story シーケンス（stories/bunker_session.kdl）を起動と同時に自動再生する場合
 cargo run --release -p dark-night -- --story stories/bunker_session.kdl --autoplay
 
-# club-field の入場先 Field / エンドポイントを指定する場合 / 入場しない場合
-cargo run --release -p dark-night -- --field '#studio' --field-addr '[::1]:7879'
+# club-field の入場先 Field / エンドポイントを明示固定する場合 / 入場しない場合
+cargo run --release -p dark-night -- --field '#hq' --field-addr '[::1]:7879'
 cargo run --release -p dark-night -- --field '@anycreative#anycreative-hq'
 cargo run --release -p dark-night -- --no-field
 
@@ -73,22 +73,22 @@ cargo run --release -p dark-night -- --no-demo --lang ja
 - **`lnx` 連携**: `lnx-server` が稼働しており `lpd8` が空いている場合、自動的に `DarkNight`（`client_id = "dark-night"`）へ割り当てられ、HUD バッジが `LPD8:MIDI` となって実機パッドの RGB LED が点灯する。
 - **`floor-burst` 共鳴**: `floor-burst` に接続すると HUD バッジが `FloorBurst:LIVE` となり、`Ladyland` や `floor-burst feed` から流れる音の `.energy` / `.pulse` / `.cue` に天井グリッドと床面反射が実時間 `TimeUs` で共鳴する（二重再生防止のため `DarkNight` 自身はスピーカー出力を行わない）。
 
-- **`club-field` 共鳴（`FieldSlave`・統一 SSOT スキーマ）**: 常駐 `fieldd` の Field（既定 `#studio`）に入ると、`Ladyland` が置く 4 パートステム `sound.{guitar,bass,drums,kbd}`・`.pulse`・`.cue` にバンカーが共鳴し、`DarkNight` の空間状態 `vision.camera`（`wide` / `crowd` / `stage` / `orbit`）・`vision.light`（`ceiling` / `floor` / `blackout` / `released` / `density` / `accent_mix`）・`.cue` が同じ Field に双方向同期される。`Lnx Create`（Mac / iPad / iPhone）から `vision.camera` や `vision.light`・`.cue` が `Set` されたときも `DarkNight` 側が即座に追従する。音源の優先順は `FloorBurst:LIVE` ＞ `Field:#studio` ＞ `Demo:124BPM` ＞ 無音待機。Field に入っていても `Ladyland` がまだ何も置いていない（空 Field）ときは `Field:#studio+Demo:124BPM` と表示され、デモ共鳴が鳴る。入場時に Field に残っている古い `.cue` では光らない。
+- **`club-field` 共鳴（`FieldSlave`・統一 SSOT スキーマ・`presence.List` 自動追従）**: 常駐 `fieldd` が開いている手元 Field（`presence.List` で `#hq` 等を自動選択、`List` 未対応時のみ `#studio` フォールバック）に入ると、`Ladyland` が置く 4 パートステム `sound.{guitar,bass,drums,kbd}`・`.pulse`・`.cue` にバンカーが共鳴し、`DarkNight` の空間状態 `vision.camera`（`wide` / `crowd` / `stage` / `orbit`）・`vision.light`（`ceiling` / `floor` / `blackout` / `released` / `density` / `accent_mix`）・`.cue` が同じ Field に双方向同期される。`Lnx Create`（Mac / iPad / iPhone）から `vision.camera` や `vision.light`・`.cue` が `Set` されたときも `DarkNight` 側が即座に追従する。音源の優先順は `FloorBurst:LIVE` ＞ `Field:#hq` ＞ `Demo:124BPM` ＞ 無音待機。Field に入っていても `Ladyland` がまだ何も置いていない（空 Field）ときは `Field:#hq+Demo:124BPM` と表示され、デモ共鳴が鳴る。入場時に Field に残っている古い `.cue` では光らない。
 
 #### `club-field` 接続設定
 
 | 設定 | CLI | 環境変数 | 既定 |
 |---|---|---|---|
 | エンドポイント | `--field-addr <SOCKET_ADDR>` | `DARK_NIGHT_FIELD_ADDR` | `[::1]:7879` |
-| 入場先 Field | `--field <TARGET>` | `DARK_NIGHT_FIELD_TARGET` | `#studio` |
+| 入場先 Field | `--field <TARGET>` | `DARK_NIGHT_FIELD_TARGET` | `presence.List` 自動追従（例 `#hq`、`List` 未対応時 `#studio`） |
 | 無効化 | `--no-field` | `DARK_NIGHT_FIELD=0` | 有効 |
 
-- 優先順位は CLI ＞ 環境変数 ＞ 既定。環境変数の値が不正なときは `[field]` の警告を 1 行出して既定に戻す（CLI の不正値は起動エラー）。
-- `<TARGET>` は `#<name>`（手元の省略形、持ち主なし）か `@<owner>#<name>`（名義付き）の 2 形だけ。`@local` のような予約語は無い。シェルでは `#` がコメントにならないよう `'#studio'` とクォートする。
+- 優先順位は CLI ＞ 環境変数 ＞ `presence.List` 自動追従。環境変数の値が不正なときは `[field]` の警告を 1 行出して自動追従に戻す（CLI の不正値は起動エラー）。
+- `<TARGET>` は `#<name>`（手元の省略形、持ち主なし）か `@<owner>#<name>`（名義付き）の 2 形だけ。`@local` のような予約語は無い。シェルでは `#` がコメントにならないよう `'#hq'` とクォートする。
 
 #### `Ladyland ⇄ club-field ⇄ DarkNight` セッション手順（VP Chains / CLI）
 
-Vantage Point の R-Peek Chains（または `vp chain run`）から、ワンショット（VP 常時描画負荷ゼロ）でローカル常駐 `#studio` (`[::1]:7879`) を起動・状態確認・停止・完全撤去できる（3 兄弟 `club-field` / `ladyland` / `dark-night` 共通 `slot = "club-field"`）：
+Vantage Point の R-Peek Chains（または `vp chain run`）から、ワンショット（VP 常時描画負荷ゼロ）でローカル常駐 `club-field` (`[::1]:7879`) を起動・状態確認・停止・完全撤去できる（3 兄弟 `club-field` / `ladyland` / `dark-night` 共通 `slot = "club-field"`）：
 
 ```bash
 # VP Chains からバックグラウンド常駐起動 / 状態確認 / 一時停止 / 完全撤去
@@ -98,12 +98,11 @@ vp chain run field:down
 vp chain run field:remove
 
 # （直接 CLI を使う場合）
-# 1. club-field をバックグラウンド常駐起動（またはフォアグラウンド `field up`）
-field up -d
+# 1. club-field をバックグラウンド常駐起動（例: #hq）
+field up -d --field '#hq'
 
-# 2. Ladyland を起動（既定で [::1]:7879 の #studio に入場）
-
-# 3. DarkNight を起動（既定で [::1]:7879 の #studio に入場）
+# 2. Ladyland を起動（presence.List で #hq に自動入場）
+# 3. DarkNight を起動（presence.List で #hq に自動入場）
 cargo run --release -p dark-night
 
 # 4. 様子を確かめる（任意）: 稼働状態 (ps) または slot 購読 (watch)
@@ -111,7 +110,7 @@ field ps
 field watch
 ```
 
-- HUD が `Field:#studio+Demo:124BPM` → `Field:#studio` に変われば `Ladyland` の 4 パートステム（`sound.guitar` / `sound.bass` / `sound.drums` / `sound.kbd`）や `.pulse` を受けている。
+- HUD が `Field:#hq+Demo:124BPM` → `Field:#hq` に変われば `Ladyland` の 4 パートステム（`sound.guitar` / `sound.bass` / `sound.drums` / `sound.kbd`）や `.pulse` を受けている。
 - `Ladyland` で再生すると `.pulse` の `story_beat` にテンポ位相が揃い、`.cue`（`drop` / `build` / `break` / `pulse`）で天井が反応する。
 - `DarkNight` で `1`〜`4`（カメラ）・`C`（Cue）・`B`（Blackout）・`R`（Release）・`K1`〜`K4` を操作すると、`club-field` の `vision.camera` / `vision.light` / `.cue` が更新され、`Lnx Create` から `vision.camera` や `vision.light` を操作すると `DarkNight` 側のカメラ・照明もそのまま追従する。
 - `floor-burst` も同時に立てている場合は `FloorBurst:LIVE` が最優先になる（`club-field` の送出は続く）。
@@ -164,5 +163,5 @@ cargo fmt --all -- --check
 ## Troubleshooting
 
 - **`slang compilation failed` エラーが出る場合**: `which slangc` で `slangc` が見つかるか確認し、カスタムパスにある場合は `SLANGC=/path/to/slangc cargo run -p dark-night` を指定する。
-- **HUD に `Field:` が出ない場合**: `fieldd` が `[::1]:7879` で待ち受けているか、入場先 Field（既定 `#studio`）が存在するかを確認する。未起動なら起動時に `[field] #studio @ [::1]:7879 not reachable ...` が 1 行だけ出て、以後 5 秒ごとに静かに再試行している。`--no-field` / `DARK_NIGHT_FIELD=0` を付けていないかも確認する。
+- **HUD に `Field:` が出ない場合**: `fieldd` が `[::1]:7879` で待ち受けているか、ホスト中の Field（`#hq` 等）が存在するかを確認する。未起動なら起動時に `[field] auto(presence.List) @ [::1]:7879 not reachable ...` が 1 行だけ出て、以後 5 秒ごとに静かに再試行している。`--no-field` / `DARK_NIGHT_FIELD=0` を付けていないかも確認する。
 - **`missing root 'club' node in blueprint` エラーが出る場合**: 指定した `.kdl` ファイルの最上位に `club "<name>" { ... }` ノードが存在するか確認する。

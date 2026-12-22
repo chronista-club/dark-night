@@ -172,12 +172,31 @@ public struct ClubFieldAddress: Equatable, Sendable {
 public struct ClubFieldConfig: Equatable, Sendable {
     public let enabled: Bool
     public let address: ClubFieldAddress
-    public let target: ClubFieldTarget
+    /// CLI `--field`・環境変数 `DARK_NIGHT_FIELD_TARGET`・または UI 手動切替で明示されたターゲット。
+    /// `nil` のときは接続のたび `presence.List` から手元 Field（`#hq` 等）を自動選択し、`List` 未対応時のみ `#studio` にフォールバックする。
+    public let pinnedTarget: ClubFieldTarget?
+    /// 現在有効（または自動検出前の初期フォールバック）なターゲット。自動追従で `#hq` へ入場すると `#hq` に更新される。
+    public var target: ClubFieldTarget
+
+    public var isAutoDiscover: Bool { pinnedTarget == nil }
 
     public init(enabled: Bool, address: ClubFieldAddress, target: ClubFieldTarget) {
         self.enabled = enabled
         self.address = address
+        self.pinnedTarget = target
         self.target = target
+    }
+
+    public init(
+        enabled: Bool,
+        address: ClubFieldAddress,
+        pinnedTarget: ClubFieldTarget?,
+        fallbackTarget: ClubFieldTarget = .defaultStudio
+    ) {
+        self.enabled = enabled
+        self.address = address
+        self.pinnedTarget = pinnedTarget
+        self.target = pinnedTarget ?? fallbackTarget
     }
 
     public static func resolve(
@@ -211,11 +230,15 @@ public struct ClubFieldConfig: Equatable, Sendable {
         let address = cliAddr
             ?? environment["DARK_NIGHT_FIELD_ADDR"].flatMap(ClubFieldAddress.init)
             ?? .defaultValue
-        let target = cliTarget
+        let explicitTarget = cliTarget
             ?? environment["DARK_NIGHT_FIELD_TARGET"].flatMap(ClubFieldTarget.init)
-            ?? .defaultStudio
 
-        return ClubFieldConfig(enabled: enabled, address: address, target: target)
+        return ClubFieldConfig(
+            enabled: enabled,
+            address: address,
+            pinnedTarget: explicitTarget,
+            fallbackTarget: .defaultStudio
+        )
     }
 }
 
@@ -229,6 +252,26 @@ public struct ClubFieldInfo: Codable, Equatable, Sendable {
 public enum ClubFieldProtocol {
     public static let presenceChannel = "presence"
     public static let feedChannel = "feed"
+    public static let listMethod = "List"
+
+    public struct ListedFieldEntry: Codable, Equatable, Sendable {
+        public var owner: String
+        public var name: String
+
+        public init(owner: String, name: String) {
+            self.owner = owner
+            self.name = name
+        }
+
+        public var asTarget: ClubFieldTarget? {
+            let canonical = owner.isEmpty ? "#\(name)" : "@\(owner)#\(name)"
+            return ClubFieldTarget(canonical)
+        }
+    }
+
+    private struct ListReply: Decodable {
+        let fields: [ListedFieldEntry]
+    }
 
     private struct JoinPayload: Encodable {
         let owner: String
@@ -239,15 +282,66 @@ public enum ClubFieldProtocol {
         let error: String?
     }
 
+    /// `presence.List` 結果から手元 Field（`owner == ""`、例 `#hq`）を最優先で選び、無ければ最初の有効な `fields[0]` を返す。
+    public static func selectPreferredListedField(_ entries: [ListedFieldEntry]) -> ClubFieldTarget? {
+        let valid = entries.compactMap(\.asTarget)
+        return valid.first(where: { $0.owner.isEmpty }) ?? valid.first
+    }
+
+    public static func parseAndSelectListedField(_ data: Data) -> ClubFieldTarget? {
+        guard let reply = try? JSONDecoder().decode(ListReply.self, from: data) else {
+            return nil
+        }
+        return selectPreferredListedField(reply.fields)
+    }
+
+    public static func discoverTarget(
+        on presence: RawStreamChannel,
+        timeout: Duration = .seconds(2)
+    ) async -> ClubFieldTarget? {
+        guard let replyData = try? await presence.requestRaw(
+            method: listMethod,
+            payload: Data("{}".utf8),
+            timeout: timeout
+        ) else {
+            return nil
+        }
+        return parseAndSelectListedField(replyData)
+    }
+
     public static func join(
         connection: Connection,
         target: ClubFieldTarget,
         feedPatience: Duration = UnisonSync.feedPatience
     ) async throws -> (info: ClubFieldInfo, slave: ConnectedSlave) {
+        let (_, info, slave) = try await join(
+            connection: connection,
+            pinnedTarget: target,
+            feedPatience: feedPatience
+        )
+        return (info, slave)
+    }
+
+    public static func join(
+        connection: Connection,
+        pinnedTarget: ClubFieldTarget?,
+        feedPatience: Duration = UnisonSync.feedPatience
+    ) async throws -> (target: ClubFieldTarget, info: ClubFieldInfo, slave: ConnectedSlave) {
         let acceptor = await FeedAcceptor.register(on: connection, channel: feedChannel)
         let presence = try await connection.openRawChannel(presenceChannel)
         do {
-            let requestData = try JSONEncoder().encode(JoinPayload(owner: target.owner, name: target.name))
+            let resolvedTarget: ClubFieldTarget
+            if let pinnedTarget {
+                resolvedTarget = pinnedTarget
+            } else if let discovered = await discoverTarget(on: presence) {
+                resolvedTarget = discovered
+            } else {
+                resolvedTarget = .defaultStudio
+            }
+
+            let requestData = try JSONEncoder().encode(
+                JoinPayload(owner: resolvedTarget.owner, name: resolvedTarget.name)
+            )
             let replyData = try await presence.requestRaw(
                 method: UnisonSync.joinMethod,
                 payload: requestData
@@ -258,6 +352,8 @@ public enum ClubFieldProtocol {
                 throw SyncError.refused(reason)
             }
             let info = try JSONDecoder().decode(ClubFieldInfo.self, from: replyData)
+            let joinedCanonical = info.owner.isEmpty ? "#\(info.name)" : "@\(info.owner)#\(info.name)"
+            let joinedTarget = ClubFieldTarget(joinedCanonical) ?? resolvedTarget
             let snapshot = try Snapshot(jsonData: replyData)
             let feed = try await acceptor.wait(timeout: feedPatience)
             let connected = ConnectedSlave.attach(
@@ -265,7 +361,7 @@ public enum ClubFieldProtocol {
                 controlChannel: presence,
                 feedStream: feed
             )
-            return (info, connected)
+            return (joinedTarget, info, connected)
         } catch {
             await presence.close()
             throw error

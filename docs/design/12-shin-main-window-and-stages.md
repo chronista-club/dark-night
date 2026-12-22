@@ -1,7 +1,7 @@
 # 12. シン・Main Window (`SwiftUI + CreoUI`) 設計 — 5 動詞ステージ・構図 X 直交 Node Flow & `night-ffi` EDR 統合
 
 > **Status**: Active
-> **Related**: spec 12 (`docs/spec/12-shin-main-window-and-stages.md`), design 11 (`docs/design/11-club-field-resonance.md`), `mem_1CiDbnCiW33pxJQW5eHnut`
+> **Related**: spec 12 (`docs/spec/12-shin-main-window-and-stages.md`), design 11 (`docs/design/11-club-field-resonance.md`), `mem_1CiGQPaCAiXNcKth2AEVGE`, `mem_1CiDbnCiW33pxJQW5eHnut`
 > **対象**: `crates/night-ffi/src/lib.rs`, `visionos/DarkNightVision/Bridge/night_ffi.h`, `macos/`, `scripts/build-app.sh`
 
 ## Abstract
@@ -27,7 +27,7 @@ flowchart TB
     end
 
     subgraph Studio["Local / LAN Studio"]
-        FieldD["club-field ([::1]:7879 #studio)<br/>sound.{guitar,bass,drums,kbd}<br/>.pulse / .cue / vision.{camera,light}"]
+        FieldD["club-field ([::1]:7879 #hq via presence.List)<br/>sound.{guitar,bass,drums,kbd}<br/>.pulse / .cue / vision.{camera,light}"]
         LnxD["lnx-server (App Group / Endpoint)"]
     end
 
@@ -69,10 +69,10 @@ flowchart TB
   - **ダクト 1**（6pt 円弧ベンド直交合流）：
     - `vision.light`, `vision.camera`, および `sound.{guitar,bass,drums,kbd}` の全 6 本が整然と右端 `FIELD` へ合流する。
   - **列 2（右端 SSOT 合流：`FIELD` カード、`CreoIcon(.plugsConnected)`）**:
-    - `#studio`（または `@<owner>#<name>`）＋ 4 段階スコープバッジ（`Loopback` / `LAN` / `Hub Shared` / `Hub Public`）＋ 接続ランプ ＋ `.pulse`（BPM / Playing）＋ 最新 `.cue`（`#seq kind · label`）＋ Quick Cue 送出ボタン群（`Drop / Build / Break / Pulse`）。
+    - 実際に `Join` 中の `#hq`（または `@<owner>#<name>`）＋ 4 段階スコープバッジ（`Loopback` / `LAN` / `Hub Shared` / `Hub Public`）＋ 接続ランプ ＋ `.pulse`（BPM / Playing）＋ 最新 `.cue`（`#seq kind · label`）＋ Quick Cue 送出ボタン群（`Drop / Build / Break / Pulse`）。
 
-### 3. `club-field` 双方向 Slave 同期とエコー抑止 (`DarkNightFieldLink.swift`)
-- `UnisonClient` + `ClubFieldProtocol.join`（`FeedAcceptor.register` 先行）で `ConnectedSlave` を張る。
+### 3. `club-field` 双方向 Slave 同期・`presence.List` 自動追従とエコー抑止 (`DarkNightFieldLink.swift`)
+- `UnisonClient` + `ClubFieldProtocol.join`（`FeedAcceptor.register` 先行）で `ConnectedSlave` を張る。`--field` も `DARK_NIGHT_FIELD_TARGET` も未指定のときは同一 `presence` チャネル上でまず `List`（`{}`）を呼び、`owner == ""` の手元 Field（例 `#hq`）を自動選択して `Join` し、`config.target` と `onConnectionChanged` を更新して `upEdge`・`Compose`・L-Peek・R-Peek・Produce の表示を即時同期させる（`List` 未対応サーバのみ `#studio` にフォールバック）。
 - **送出**: `DarkNightVisionOutboundPlanner` が `vision.camera`（離散即時）、`vision.light`（連続ノブ 33ms〜50ms コアレス、Blackout / Release は即時）、`.cue`（`seq = max(remoteSeq, localSeq) + 1`, `label: "dark-night"`）の差分だけを compact JSON で `slave.setBytes` する。
 - **エコー防止**:
   - `slave.setBytes` が返した確定 `SlotUpdate.rev` を `ownVisionRevs[slot]` に記録し、`slave.changed()` で到着した更新が `ownVisionRevs` に含まれる場合は自己エコーとして消費・無視する（中間 `rev` 畳み込みに備え `r <= update.rev` も掃除）。

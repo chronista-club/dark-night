@@ -1,4 +1,4 @@
--- R-Peek Chains: ローカル常駐 Field (#studio) を停止し、LaunchAgent・退避バイナリ・ログを完全撤去する。
+-- R-Peek Chains: ローカル常駐 club-field を停止し、LaunchAgent・退避バイナリ・ログを完全撤去する。
 return {
   id = "field:remove",
   label = "Field Remove",

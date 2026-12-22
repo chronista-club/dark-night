@@ -164,6 +164,7 @@ private struct InnerShellView: View {
                     AnyView(LeftStagePeekView(
                         stage: stage,
                         appState: appState,
+                        fieldLink: appState.fieldLink,
                         onCollapse: {
                             var p = appState.shell.currentPosture
                             p.leftPeekOpen = false
@@ -421,6 +422,7 @@ private struct LeftStagePeekView: View {
     @Environment(\.creoTheme) private var theme
     let stage: WorkspaceStage
     @ObservedObject var appState: DarkNightAppState
+    @ObservedObject var fieldLink: DarkNightFieldLink
     let onCollapse: () -> Void
 
     var body: some View {
@@ -480,7 +482,7 @@ private struct LeftStagePeekView: View {
             (.cameraRig, "Camera (\(appState.activeCameraRig))"),
             (.visionLight, "vision.light"),
             (.visionCamera, "vision.camera"),
-            (.fieldSSOT, "FIELD \(appState.fieldLink.config.target.canonical)"),
+            (.fieldSSOT, "FIELD \(fieldLink.config.target.canonical)"),
         ]
         return VStack(alignment: .leading, spacing: 5) {
             Text(language.text("SPACE & FIELD NODES", "空間・FIELD ノード目次", "RAUM- & FIELD-KNOTEN"))
@@ -750,12 +752,12 @@ private struct RightInspectorPeekView: View {
             Text("Endpoint: \(fieldLink.config.address.canonical)")
                 .font(DarkNightFont.deskCaption)
                 .foregroundColor(theme.textSecondary)
-            Text("Scope: \(fieldLink.config.target.scope.badgeTitle(in: language))")
+            Text("Scope: \(fieldLink.config.target.scope.badgeTitle(in: language))\(fieldLink.config.isAutoDiscover ? " · Auto" : "")")
                 .font(DarkNightFont.deskCaption)
                 .foregroundColor(theme.textSecondary)
             if !appState.shell.isPerformanceLocked {
                 HStack(spacing: 4) {
-                    TextField("#studio / @owner#name", text: $targetDraft)
+                    TextField("#hq / @owner#name", text: $targetDraft)
                         .textFieldStyle(.roundedBorder)
                         .font(DarkNightFont.deskCaption)
                     Button(language.text("Join", "切替", "Beitreten")) {
@@ -765,6 +767,13 @@ private struct RightInspectorPeekView: View {
                         }
                     }
                     .font(DarkNightFont.deskCaption)
+                    if !fieldLink.config.isAutoDiscover {
+                        Button(language.text("Auto", "自動", "Auto")) {
+                            fieldLink.switchToAutoDiscover()
+                            targetDraft = ""
+                        }
+                        .font(DarkNightFont.deskCaption)
+                    }
                 }
             }
             Divider()

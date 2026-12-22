@@ -85,7 +85,8 @@ public final class DarkNightAppState: ObservableObject {
     }
 
     public func start() {
-        appendLog("boot: DarkNight ready in static Compose standby (target \(fieldLink.config.target.canonical))")
+        let modeDesc = fieldLink.config.pinnedTarget?.canonical ?? "auto(presence.List)"
+        appendLog("boot: DarkNight ready in static Compose standby (field \(modeDesc))")
         fieldLink.start()
         lnxLink.start()
     }
@@ -125,6 +126,9 @@ public final class DarkNightAppState: ObservableObject {
     private func wireFieldLinkCallbacks() {
         fieldLink.onLog = { [weak self] msg in
             self?.appendLog(msg)
+        }
+        fieldLink.onConnectionChanged = { [weak self] in
+            self?.objectWillChange.send()
         }
         fieldLink.currentVisionStateProvider = { [weak self] in
             guard let self else {
