@@ -25,6 +25,7 @@ public final class DarkNightFieldLink: ObservableObject {
         FieldSSOTSnapshot.extract(from: remoteSlots, hasLiveCue: liveCueReceivedInSession)
     }
 
+    public var onConnectionChanged: (() -> Void)?
     public var onSoundOrPulseChanged: ((FieldSSOTSnapshot) -> Void)?
     public var onExternalCue: ((FieldCueEvent) -> Void)?
     public var onExternalCameraDirective: ((String) -> Void)?
@@ -60,6 +61,7 @@ public final class DarkNightFieldLink: ObservableObject {
                 self.fieldInfo = nil
                 self.remoteSlots = [:]
                 self.liveCueReceivedInSession = false
+                self.onConnectionChanged?()
                 self.onSoundOrPulseChanged?(.empty)
                 if Task.isCancelled { break }
                 try? await Task.sleep(for: .seconds(5))
@@ -68,8 +70,23 @@ public final class DarkNightFieldLink: ObservableObject {
     }
 
     public func switchTarget(_ newTarget: ClubFieldTarget) {
-        guard newTarget != config.target else { return }
+        guard config.pinnedTarget != newTarget || config.target != newTarget else { return }
         config = ClubFieldConfig(enabled: true, address: config.address, target: newTarget)
+        loggedUnreachable = false
+        Task { [weak self] in
+            await self?.stop()
+            self?.start()
+        }
+    }
+
+    public func switchToAutoDiscover() {
+        guard !config.isAutoDiscover else { return }
+        config = ClubFieldConfig(
+            enabled: true,
+            address: config.address,
+            pinnedTarget: nil,
+            fallbackTarget: config.target
+        )
         loggedUnreachable = false
         Task { [weak self] in
             await self?.stop()
@@ -211,8 +228,8 @@ public final class DarkNightFieldLink: ObservableObject {
             }
             connection = conn
 
-            let (info, joined) = try await Self.timeout(seconds: 5.0) { [target = config.target] in
-                try await ClubFieldProtocol.join(connection: conn, target: target)
+            let (joinedTarget, info, joined) = try await Self.timeout(seconds: 5.0) { [pinned = config.pinnedTarget] in
+                try await ClubFieldProtocol.join(connection: conn, pinnedTarget: pinned)
             }
             connectedSlave = joined
 
@@ -231,11 +248,20 @@ public final class DarkNightFieldLink: ObservableObject {
                 tracker.recordSnapshotVisionRev(slot: FieldSSOTSnapshot.visionLightSlot, rev: lightRev)
             }
 
+            if config.target != joinedTarget {
+                config = ClubFieldConfig(
+                    enabled: config.enabled,
+                    address: config.address,
+                    pinnedTarget: config.pinnedTarget,
+                    fallbackTarget: joinedTarget
+                )
+            }
             activeSlave = slave
             fieldInfo = info
             remoteSlots = initialSnapshot.slots
             connected = true
             loggedUnreachable = false
+            onConnectionChanged?()
             onLog?("field: joined \(config.target.canonical) @ \(config.address.canonical) (life=\(info.life))")
 
             if let provider = currentVisionStateProvider {
@@ -307,7 +333,8 @@ public final class DarkNightFieldLink: ObservableObject {
             if connected {
                 onLog?("field: disconnected — retrying in 5s (\(error))")
             } else if !loggedUnreachable {
-                onLog?("field: waiting for \(config.target.canonical) @ \(config.address.canonical) (quiet 5s retry)")
+                let targetDesc = config.pinnedTarget?.canonical ?? "auto(presence.List)"
+                onLog?("field: waiting for \(targetDesc) @ \(config.address.canonical) (quiet 5s retry)")
                 loggedUnreachable = true
             }
         }

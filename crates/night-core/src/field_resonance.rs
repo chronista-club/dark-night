@@ -30,8 +30,10 @@ pub const SOUND_KBD_SLOT: &str = "sound.kbd";
 pub const VISION_CAMERA_SLOT: &str = "vision.camera";
 pub const VISION_LIGHT_SLOT: &str = "vision.light";
 
-/// 既定ターゲット Field 名（`#studio`）。
+/// `presence.List`未対応の旧 `club-field` サーバ向けフォールバック Field 名（`#studio`）。
 pub const DEFAULT_FIELD_NAME: &str = "studio";
+/// `club-field` の `presence` チャネル上でホスト中 Field 一覧を問い合わせるメソッド名。
+pub const PRESENCE_LIST_METHOD: &str = "List";
 /// DarkNight 自身が `.cue` に載せる label（自分の echo を見分ける）。
 pub const DARK_NIGHT_CUE_LABEL: &str = "dark-night";
 
@@ -145,6 +147,51 @@ impl fmt::Display for ClubFieldTarget {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.canonical())
     }
+}
+
+/// `club-field` の `presence.List` が返すホスト中 Field エントリ（`{"owner": "", "name": "hq"}` 等）。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ListedFieldEntry {
+    pub owner: String,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+struct PresenceListReply {
+    fields: Vec<ListedFieldEntry>,
+}
+
+impl ListedFieldEntry {
+    pub fn to_target(&self) -> Option<ClubFieldTarget> {
+        let canonical = if self.owner.is_empty() {
+            format!("#{}", self.name)
+        } else {
+            format!("@{}#{}", self.owner, self.name)
+        };
+        ClubFieldTarget::parse(&canonical).ok()
+    }
+}
+
+/// `presence.List` の結果から自動接続先を選択する純粋関数。
+/// - 手元 Field（`owner == ""`、例 `#hq`）があれば最初の有効な手元 Field を最優先する。
+/// - 無ければ最初の有効な `fields[0]`（例 `@anycreative#hq`）を返す。
+/// - 有効な候補が 1 件も無ければ `None` を返す（呼び出し側で `#studio` へフォールバック）。
+pub fn select_preferred_listed_field(entries: &[ListedFieldEntry]) -> Option<ClubFieldTarget> {
+    let valid: Vec<ClubFieldTarget> = entries
+        .iter()
+        .filter_map(ListedFieldEntry::to_target)
+        .collect();
+    valid
+        .iter()
+        .find(|t| t.owner.is_empty())
+        .or_else(|| valid.first())
+        .cloned()
+}
+
+/// `presence.List` の JSON バイト列から優先 Field を抽出する。
+pub fn parse_and_select_listed_field(payload: &[u8]) -> Option<ClubFieldTarget> {
+    let reply: PresenceListReply = serde_json::from_slice(payload).ok()?;
+    select_preferred_listed_field(&reply.fields)
 }
 
 // ───────────────────────── Sound 4 パートステム ─────────────────────────

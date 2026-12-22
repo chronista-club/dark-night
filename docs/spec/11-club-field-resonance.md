@@ -1,12 +1,12 @@
 # 11. `club-field` FieldSlave 双方向共鳴（統一 SSOT スキーマ: `sound.*` & `vision.*`）
 
 > **Status**: Active（実機セッション確認待ち）
-> **Related**: spec 04 (`docs/spec/04-floor-burst-resonance.md`), spec 10 (`docs/spec/10-standalone-demo-and-i18n.md`), design 11 (`docs/design/11-club-field-resonance.md`), `mem_1CiCXmYmkiPEX9Fz33J2Vw`, `mem_1CiBoJfWAz2HpqqSsT4zsL`, `mem_1CiCXQBCda1Bm4EcTt3V2a`, `mem_1Ci8fi2Qxccmv5pxCt61hn`
+> **Related**: spec 04 (`docs/spec/04-floor-burst-resonance.md`), spec 10 (`docs/spec/10-standalone-demo-and-i18n.md`), design 11 (`docs/design/11-club-field-resonance.md`), `mem_1CiGQPaCAiXNcKth2AEVGE`, `mem_1CiGQ2N7oEWaxU7eZrnL54`, `mem_1CiCXmYmkiPEX9Fz33J2Vw`, `mem_1CiBoJfWAz2HpqqSsT4zsL`, `mem_1CiCXQBCda1Bm4EcTt3V2a`, `mem_1Ci8fi2Qxccmv5pxCt61hn`
 > **対象**: `crates/night-core/src/{field_resonance,eval,demo,locale}.rs`, `crates/dark-night/src/{field_bridge,main}.rs`
 
 ## Abstract
 
-`DarkNight` を、手元に常駐する `club-field`（`fieldd`、既定 `[::1]:7879`）の Field（既定 `#studio`）へ **`FieldSlave`** として入場させる。`club-field` (`unison::sync`) を唯一の SSOT とする統一スキーマに基づき、`Ladyland` が置く 4 パートステム **`sound.{guitar,bass,drums,kbd}`**・**`.pulse`**・**`.cue`** を購読してバンカーを共鳴させると同時に、空間状態 **`vision.{camera,light}`** と **`.cue`** を `DarkNight` ⇄ `Lnx Create`（Mac / iPad / iPhone）間で双方向 `Set` / 追従する。旧 `ladyland.tracks` / `.energy` / 旧トップレベル `camera`・`ceiling`・`floor` の互換層は `club-field` 上に一切残さない（`floor-burst` `:7880` 音声アンカー経路は独立プロトコルとしてそのまま共存する）。
+`DarkNight` を、手元に常駐する `club-field`（`fieldd`、既定 `[::1]:7879`）がホストする Field（`presence.List` により手元の `#hq` 等を自動検出、`List` 未対応時のみ `#studio` フォールバック）へ **`FieldSlave`** として入場させる。`club-field` (`unison::sync`) を唯一の SSOT とする統一スキーマに基づき、`Ladyland` が置く 4 パートステム **`sound.{guitar,bass,drums,kbd}`**・**`.pulse`**・**`.cue`** を購読してバンカーを共鳴させると同時に、空間状態 **`vision.{camera,light}`** と **`.cue`** を `DarkNight` ⇄ `Lnx Create`（Mac / iPad / iPhone）間で双方向 `Set` / 追従する。旧 `ladyland.tracks` / `.energy` / 旧トップレベル `camera`・`ceiling`・`floor` の互換層は `club-field` 上に一切残さない（`floor-burst` `:7880` 音声アンカー経路は独立プロトコルとしてそのまま共存する）。
 
 ## Motivation
 
@@ -33,11 +33,11 @@
 
 ## Requirements
 
-### REQ-FLD-001: 正規アドレスと接続設定
+### REQ-FLD-001: 正規アドレスと `presence.List` 自動検出・接続設定
 **Acceptance Criteria:**
 - [x] `#<name>` → `owner = ""`、`@<owner>#<name>` → `owner = "<owner>"` にパースし、`canonical()` / `Display` はその逆写像になる。
 - [x] 空文字・空白混入・`#` 無し・複数 `#`・空 `name`・`name` 内の `@`・先頭 `@` 無しの非空 `owner`・`@#name`（空 owner）・owner 内の `@` を拒否する。
-- [x] エンドポイントは `--field-addr` ＞ `DARK_NIGHT_FIELD_ADDR` ＞ `[::1]:7879`、ターゲットは `--field` ＞ `DARK_NIGHT_FIELD_TARGET` ＞ `#studio`。不正な環境変数値は警告して既定に戻す（CLI の不正値は起動エラー）。
+- [x] エンドポイントは `--field-addr` ＞ `DARK_NIGHT_FIELD_ADDR` ＞ `[::1]:7879`。ターゲットは `--field` ＞ `DARK_NIGHT_FIELD_TARGET` が明示されていればそれを使用し、**どちらも未指定のときは接続時に `presence` チャネル上で `List`（`{}` → `{"fields": [{"owner": "", "name": "hq"}]}`）を呼んで手元 Field（`owner == ""` 最優先、無ければ `fields[0]`）を自動選択して `Join` する**（`List` 未対応・空リスト時のみ `#studio` にフォールバック）。不正な環境変数値は警告して既定動作（自動検出）に戻し、HUD（`Field:#hq` 等）も実際に `Join` した Field 名を動的表示する。
 - [x] `--no-field` または `DARK_NIGHT_FIELD=0`（`false` / `off` / `no` も可）で無効化し、バックグラウンドスレッドを 1 本も起こさない。
 
 ### REQ-FLD-002: 4 パートステム (`sound.*`)・Pulse・Cue 共鳴と優先調停
@@ -60,3 +60,4 @@
 
 - 2026-12-19: 初版作成。`club-field` Step 2 マージ済み rev `5fd9aa801aea3b68855763a4b84a86f5e586e266` に追従（`mem_1Ci8fp9GP8m7ArbhDKgPJd`）。
 - 2026-12-20: 統一 SSOT 直行スキーマ（`sound.{guitar,bass,drums,kbd}` 4 ステム & `vision.{camera,light}` 双方向同期、旧互換層ゼロ）へ刷新（`mem_1CiCXmYmkiPEX9Fz33J2Vw` / `mem_1CiBoJfWAz2HpqqSsT4zsL`）。
+- 2026-12-22: ローカル Field 名の正本を `club-field` に一本化し、ターゲット未指定時の `presence.List` 自動検出（`#hq` 自動追従、`#studio` フォールバック）および HUD 動的更新を追加（`mem_1CiGQPaCAiXNcKth2AEVGE` / `mem_1CiGQ2N7oEWaxU7eZrnL54`）。

@@ -12,7 +12,8 @@ use club_field::protocol::FieldServer;
 use club_field::runtime::FieldHandle;
 use dark_night::field_bridge::{
     ClubFieldBridgeConfig, DEFAULT_FIELD_ADDR, FieldBridgeHandle, FieldUiNotification,
-    resolve_field_config, spawn_club_field_bridge, spawn_club_field_bridge_with_retry,
+    resolve_field_config, spawn_club_field_bridge, spawn_club_field_bridge_auto_with_retry,
+    spawn_club_field_bridge_with_retry,
 };
 use dark_night::{LiveKeyCommand, apply_live_key_command};
 use night_core::{
@@ -35,14 +36,16 @@ fn env_of(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Op
 }
 
 #[test]
-fn req_fld_001_config_defaults_to_studio_on_ipv6_loopback() {
+fn req_fld_001_config_defaults_to_auto_discover_with_studio_fallback_on_ipv6_loopback() {
     let r = resolve_field_config(None, None, false, &env_of(&[]));
     assert!(r.warnings.is_empty());
+    assert!(r.config.is_auto_discover());
     assert_eq!(
         r.config,
         ClubFieldBridgeConfig {
             enabled: true,
             addr: DEFAULT_FIELD_ADDR.parse().unwrap(),
+            pinned_target: None,
             target: ClubFieldTarget::default_studio(),
         }
     );
@@ -641,4 +644,225 @@ async fn req_fld_003_snapshot_with_only_camera_does_not_reset_camera_while_seedi
     drop(bridge);
     lnx.leave().await;
     server.shutdown().await;
+}
+
+/// `presence.List` を持つ新世代 `club-field` サーバ（`#hq` と `@anycreative#shared` を同時ホスト）で
+/// 明示ターゲット未指定 (`pinned_target = None`) のときに `#hq` を自動選択して Join・HUD 動的更新し、
+/// 旧 `FieldServer` (`List` 未対応 = `unknown_request`) では `#studio` にフォールバックすることを実 QUIC で検証する。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn req_fld_001_auto_discovers_hq_via_presence_list_and_falls_back_to_studio() {
+    use club_field::protocol::{
+        FEED, FIELD_KDL, JOIN, JoinReply, JoinRequest, NAMESPACE, PRESENCE, PROTOCOL_NAME, SET,
+        SetReply,
+    };
+
+    struct TestVisit(club_field::runtime::Presence);
+    impl unison::sync::FeedSource for TestVisit {
+        async fn next(&mut self) -> Option<Vec<unison::sync::SlotUpdate>> {
+            self.0.next().await
+        }
+    }
+    let _ = (
+        FEED,
+        FIELD_KDL,
+        JOIN,
+        NAMESPACE,
+        PRESENCE,
+        PROTOCOL_NAME,
+        SET,
+    );
+
+    // 1. 旧 FieldServer (presence.List 未対応 -> unknown_request エラー応答): 同一セッションで #studio へフォールバック入場できること
+    let (_legacy_field, legacy_server) = start_field("[::1]:0").await;
+    let legacy_addr = legacy_server.local_addr();
+    let bp = bunker();
+    let (legacy_tx, mut legacy_rx) = mpsc::unbounded_channel();
+    let legacy_bridge = spawn_club_field_bridge_auto_with_retry(
+        legacy_addr,
+        None,
+        bp.clone(),
+        ControlSurfaceState::new(),
+        Instant::now(),
+        move |ev| {
+            let _ = legacy_tx.send(ev);
+        },
+        Duration::from_millis(80),
+    );
+    wait_for(
+        &mut legacy_rx,
+        FieldUiNotification::Connected,
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(legacy_bridge.target_canonical(), "#studio");
+    drop(legacy_bridge);
+    legacy_server.shutdown().await;
+
+    // 2. 新 club-field 互換サーバ (presence.List が [{"owner":"anycreative","name":"shared"},{"owner":"","name":"hq"}] を返す)
+    let host = Arc::new(Host::new());
+    let _shared = host
+        .create(FieldKey::new("anycreative", "shared"), Place::Local, 1)
+        .expect("create @anycreative#shared");
+    let _hq = host
+        .create(FieldKey::new("", "hq"), Place::Local, 1)
+        .expect("create #hq");
+
+    let server = unison::ProtocolServer::with_identity(PROTOCOL_NAME, "0.2.1", NAMESPACE);
+    server.enable_discovery(FIELD_KDL).await.unwrap();
+    let host_for_srv = Arc::clone(&host);
+    server
+        .register_channel(PRESENCE, move |ctx, stream| {
+            let host = Arc::clone(&host_for_srv);
+            async move {
+                let channel = Arc::new(unison::network::UnisonChannel::new(stream));
+                let mut joined_field: Option<(FieldHandle, tokio::task::JoinHandle<()>)> = None;
+                loop {
+                    let msg = match channel.recv().await {
+                        Ok(m) if m.msg_type == unison::network::MessageType::Request => m,
+                        Ok(_) => continue,
+                        Err(e) if e.is_normal_close() => break,
+                        Err(e) => return Err(e),
+                    };
+                    let res = match msg.method.as_str() {
+                        "List" => {
+                            channel
+                                .send_response(
+                                    msg.id,
+                                    &msg.method,
+                                    &json!({
+                                        "fields": [
+                                            { "owner": "anycreative", "name": "shared" },
+                                            { "owner": "", "name": "hq" }
+                                        ]
+                                    }),
+                                )
+                                .await
+                        }
+                        JOIN => {
+                            let req: JoinRequest =
+                                serde_json::from_value(msg.payload_as_value().unwrap()).unwrap();
+                            let key = FieldKey::new(req.owner, req.name);
+                            match host.find(&key) {
+                                Some(club_field::host::Hosted::Field(fh)) => {
+                                    let (snap, presence) = fh.join().await.unwrap();
+                                    let feed = ctx.open_server_stream(FEED).await.unwrap();
+                                    let fwd = unison::sync::spawn_feed(
+                                        TestVisit(presence),
+                                        feed,
+                                        Arc::clone(&channel),
+                                    );
+                                    joined_field = Some((fh, fwd));
+                                    channel
+                                        .send_response(
+                                            msg.id,
+                                            &msg.method,
+                                            &JoinReply::Joined(snap),
+                                        )
+                                        .await
+                                }
+                                _ => {
+                                    channel
+                                        .send_response(
+                                            msg.id,
+                                            &msg.method,
+                                            &JoinReply::Refused {
+                                                error: "no_such_field".into(),
+                                            },
+                                        )
+                                        .await
+                                }
+                            }
+                        }
+                        SET => {
+                            let reply = if let Some((fh, _)) = &joined_field {
+                                let parsed = unison::sync::parse_set_request(&msg).unwrap();
+                                match fh.set_bytes(parsed.slot, parsed.payload).await {
+                                    Ok(u) => unison::sync::into_set_reply(Ok(u)),
+                                    Err(_) => SetReply::Refused {
+                                        error: "stopped".into(),
+                                    },
+                                }
+                            } else {
+                                SetReply::Refused {
+                                    error: "not_joined".into(),
+                                }
+                            };
+                            channel.send_response(msg.id, &msg.method, &reply).await
+                        }
+                        _ => {
+                            channel
+                                .send_error(
+                                    msg.id,
+                                    &msg.method,
+                                    &json!({"error": "unknown_request"}),
+                                )
+                                .await
+                        }
+                    };
+                    if let Err(e) = res {
+                        if let Some((_, fwd)) = joined_field.take() {
+                            fwd.abort();
+                        }
+                        return Err(e);
+                    }
+                }
+                if let Some((_, fwd)) = joined_field.take() {
+                    fwd.abort();
+                }
+                Ok(())
+            }
+        })
+        .await;
+    let srv_handle = Arc::new(server).listener("[::1]:0").spawn().await.unwrap();
+    let list_addr = srv_handle.local_addr();
+
+    let (hq_tx, mut hq_rx) = mpsc::unbounded_channel();
+    let boot = Instant::now();
+    let hq_bridge = spawn_club_field_bridge_auto_with_retry(
+        list_addr,
+        None,
+        bp.clone(),
+        ControlSurfaceState::new(),
+        boot,
+        move |ev| {
+            let _ = hq_tx.send(ev);
+        },
+        Duration::from_millis(80),
+    );
+    wait_for(
+        &mut hq_rx,
+        FieldUiNotification::Connected,
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(hq_bridge.target_canonical(), "#hq");
+
+    // 同じ #hq に模擬 Ladyland が入って sound.guitar を Set すると自動追従中の DarkNight に届くこと
+    let ladyland_hq = FieldSlave::join(list_addr, &FieldKey::new("", "hq"))
+        .await
+        .expect("Ladyland joins #hq");
+    ladyland_hq
+        .set(
+            SOUND_GUITAR_SLOT,
+            json!({"level": 0.75, "peak": 0.9, "muted": false, "voices": 3, "active": "HQLead"}),
+        )
+        .await
+        .unwrap();
+    eventually(
+        Duration::from_secs(3),
+        || hq_bridge.sample_resonance(now_us(boot)).energy_rms > 0.4,
+        "DarkNight receives sound.guitar from auto-discovered #hq",
+    )
+    .await;
+    // 逆に DarkNight が初回 Set した vision.camera も #hq 側に置かれていること
+    eventually(
+        Duration::from_secs(3),
+        || slot_json(&ladyland_hq, VISION_CAMERA_SLOT).is_some(),
+        "#hq has DarkNight vision.camera",
+    )
+    .await;
+
+    drop(hq_bridge);
+    ladyland_hq.leave().await;
+    let _ = srv_handle.shutdown().await;
 }

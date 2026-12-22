@@ -31,9 +31,10 @@ pub use eval::{EvaluatedSpaceEntity, EvaluatedSpaceFrame, ResonanceInput, TimeUs
 pub use field_resonance::{
     ClubFieldTarget, DARK_NIGHT_CUE_LABEL, DEFAULT_FIELD_NAME, FieldLightDirective,
     FieldResonanceBuffer, FieldTargetError, FieldVisionDirective, FieldVisionPlanner,
-    SOUND_BASS_SLOT, SOUND_DRUMS_SLOT, SOUND_GUITAR_SLOT, SOUND_KBD_SLOT, SoundStemKind,
-    SoundStemState, SoundStemsSnapshot, VISION_CAMERA_SLOT, VISION_LIGHT_SLOT,
-    apply_vision_directive, camera_index_to_vision_rig, parse_vision_directive,
+    ListedFieldEntry, PRESENCE_LIST_METHOD, SOUND_BASS_SLOT, SOUND_DRUMS_SLOT, SOUND_GUITAR_SLOT,
+    SOUND_KBD_SLOT, SoundStemKind, SoundStemState, SoundStemsSnapshot, VISION_CAMERA_SLOT,
+    VISION_LIGHT_SLOT, apply_vision_directive, camera_index_to_vision_rig,
+    parse_and_select_listed_field, parse_vision_directive, select_preferred_listed_field,
     vision_rig_to_camera_index,
 };
 pub use locale::{

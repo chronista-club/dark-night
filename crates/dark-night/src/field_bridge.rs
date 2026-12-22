@@ -16,14 +16,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use club_field::client::FieldSlave;
-use club_field::core::FieldKey;
+use club_field::protocol::{FEED, JOIN, JoinReply, JoinRequest, PRESENCE};
 use night_core::{
     ClubFieldTarget, ControlSurfaceState, FieldResonanceBuffer, FieldVisionDirective,
-    FieldVisionPlanner, Lpd8Knob, OutboundFeedItem, ResonanceInput, SpaceBlueprint, TimeUs,
-    VISION_CAMERA_SLOT, VISION_LIGHT_SLOT, apply_vision_directive, parse_vision_directive,
+    FieldVisionPlanner, ListedFieldEntry, Lpd8Knob, OutboundFeedItem, PRESENCE_LIST_METHOD,
+    ResonanceInput, SpaceBlueprint, TimeUs, VISION_CAMERA_SLOT, VISION_LIGHT_SLOT,
+    apply_vision_directive, parse_vision_directive, select_preferred_listed_field,
 };
+use serde::Deserialize;
+use serde_json::json;
 use tokio::sync::watch;
+use unison::ProtocolClient;
+use unison::sync::{ConnectedSlave, FEED_PATIENCE, FeedAcceptor, JoinError};
 
 /// 既定の `club-field` エンドポイント（IPv6 loopback）。
 pub const DEFAULT_FIELD_ADDR: &str = "[::1]:7879";
@@ -32,6 +36,7 @@ pub const ENV_FIELD_ADDR: &str = "DARK_NIGHT_FIELD_ADDR";
 pub const ENV_FIELD_TARGET: &str = "DARK_NIGHT_FIELD_TARGET";
 
 const RECONNECT_RETRY_DELAY: Duration = Duration::from_secs(5);
+const PRESENCE_LIST_TIMEOUT: Duration = Duration::from_secs(2);
 const OUTBOUND_COALESCE_INTERVAL: Duration = Duration::from_millis(33);
 const SHUTDOWN_CLEANUP_TIMEOUT: Duration = Duration::from_millis(300);
 
@@ -41,7 +46,17 @@ const SHUTDOWN_CLEANUP_TIMEOUT: Duration = Duration::from_millis(300);
 pub struct ClubFieldBridgeConfig {
     pub enabled: bool,
     pub addr: SocketAddr,
+    /// CLI `--field` または環境変数 `DARK_NIGHT_FIELD_TARGET` で明示固定されたターゲット。
+    /// `None` のときは `presence.List` から手元 Field（`#hq` 等）を自動選択し、`List` 未対応時のみ `target` (`#studio`) にフォールバックする。
+    pub pinned_target: Option<ClubFieldTarget>,
+    /// 明示ターゲット、または自動検出前の初期フォールバック（`#studio`）。
     pub target: ClubFieldTarget,
+}
+
+impl ClubFieldBridgeConfig {
+    pub fn is_auto_discover(&self) -> bool {
+        self.pinned_target.is_none()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,20 +99,30 @@ pub fn resolve_field_config(
         None => default_field_addr(),
     });
 
-    let target = cli_target.unwrap_or_else(|| match env(ENV_FIELD_TARGET) {
-        Some(raw) => ClubFieldTarget::parse(raw.trim()).unwrap_or_else(|err| {
-            warnings.push(format!(
-                "{ENV_FIELD_TARGET}={raw:?} is not a field address ({err}); using #studio"
-            ));
-            ClubFieldTarget::default_studio()
-        }),
-        None => ClubFieldTarget::default_studio(),
-    });
+    let pinned_target = match cli_target {
+        Some(t) => Some(t),
+        None => match env(ENV_FIELD_TARGET) {
+            Some(raw) => match ClubFieldTarget::parse(raw.trim()) {
+                Ok(parsed) => Some(parsed),
+                Err(err) => {
+                    warnings.push(format!(
+                        "{ENV_FIELD_TARGET}={raw:?} is not a field address ({err}); auto-discovering via presence.List (#studio fallback)"
+                    ));
+                    None
+                }
+            },
+            None => None,
+        },
+    };
+    let target = pinned_target
+        .clone()
+        .unwrap_or_else(ClubFieldTarget::default_studio);
 
     FieldConfigResolution {
         config: ClubFieldBridgeConfig {
             enabled,
             addr,
+            pinned_target,
             target,
         },
         warnings,
@@ -115,7 +140,7 @@ pub enum FieldUiNotification {
 }
 
 pub struct FieldBridgeHandle {
-    target: ClubFieldTarget,
+    active_target: Arc<Mutex<ClubFieldTarget>>,
     shared_buffer: Arc<Mutex<Option<FieldResonanceBuffer>>>,
     connected: Arc<AtomicBool>,
     surface_tx: watch::Sender<ControlSurfaceState>,
@@ -129,7 +154,7 @@ impl FieldBridgeHandle {
         let (surface_tx, _) = watch::channel(initial_surface);
         let (shutdown_tx, _) = watch::channel(false);
         Self {
-            target,
+            active_target: Arc::new(Mutex::new(target)),
             shared_buffer: Arc::new(Mutex::new(None)),
             connected: Arc::new(AtomicBool::new(false)),
             surface_tx,
@@ -150,8 +175,12 @@ impl FieldBridgeHandle {
             .is_some_and(|g| g.as_ref().is_some_and(|b| b.has_musical_signal()))
     }
 
+    /// 実際に `Join` 中（または設定中）の Field 正規名（例 `#hq`）。
     pub fn target_canonical(&self) -> String {
-        self.target.canonical()
+        self.active_target
+            .lock()
+            .map(|g| g.canonical())
+            .unwrap_or_else(|_| ClubFieldTarget::default_studio().canonical())
     }
 
     pub fn publish_surface(&self, surface: &ControlSurfaceState) {
@@ -186,7 +215,7 @@ fn elapsed_time_us(boot: Instant) -> TimeUs {
     TimeUs(boot.elapsed().as_micros().min(i64::MAX as u128) as i64)
 }
 
-/// 5 秒間隔で再試行する `club-field` ブリッジを起動する。
+/// 5 秒間隔で再試行する `club-field` ブリッジを起動する（ターゲット明示固定）。
 pub fn spawn_club_field_bridge(
     addr: SocketAddr,
     target: ClubFieldTarget,
@@ -206,7 +235,7 @@ pub fn spawn_club_field_bridge(
     )
 }
 
-/// 再試行間隔を指定して起動する（テストで再接続を速く確かめるため）。
+/// 再試行間隔を指定して起動する（ターゲット明示固定、テスト用）。
 pub fn spawn_club_field_bridge_with_retry(
     addr: SocketAddr,
     target: ClubFieldTarget,
@@ -216,6 +245,51 @@ pub fn spawn_club_field_bridge_with_retry(
     notify: impl Fn(FieldUiNotification) + Send + Sync + 'static,
     retry_delay: Duration,
 ) -> FieldBridgeHandle {
+    spawn_club_field_bridge_auto_with_retry(
+        addr,
+        Some(target),
+        blueprint,
+        initial_surface,
+        boot_instant,
+        notify,
+        retry_delay,
+    )
+}
+
+/// `pinned_target == None` のとき `presence.List` から手元 Field（`#hq` 等）を自動選択して入場するブリッジを起動する。
+pub fn spawn_club_field_bridge_auto(
+    addr: SocketAddr,
+    pinned_target: Option<ClubFieldTarget>,
+    blueprint: SpaceBlueprint,
+    initial_surface: ControlSurfaceState,
+    boot_instant: Instant,
+    notify: impl Fn(FieldUiNotification) + Send + Sync + 'static,
+) -> FieldBridgeHandle {
+    spawn_club_field_bridge_auto_with_retry(
+        addr,
+        pinned_target,
+        blueprint,
+        initial_surface,
+        boot_instant,
+        notify,
+        RECONNECT_RETRY_DELAY,
+    )
+}
+
+/// `presence.List` 自動検出（または明示ターゲット固定）と再試行間隔を指定して起動する。
+pub fn spawn_club_field_bridge_auto_with_retry(
+    addr: SocketAddr,
+    pinned_target: Option<ClubFieldTarget>,
+    blueprint: SpaceBlueprint,
+    initial_surface: ControlSurfaceState,
+    boot_instant: Instant,
+    notify: impl Fn(FieldUiNotification) + Send + Sync + 'static,
+    retry_delay: Duration,
+) -> FieldBridgeHandle {
+    let initial_target = pinned_target
+        .clone()
+        .unwrap_or_else(ClubFieldTarget::default_studio);
+    let active_target = Arc::new(Mutex::new(initial_target));
     let shared_buffer = Arc::new(Mutex::new(None));
     let connected = Arc::new(AtomicBool::new(false));
     let (surface_tx, surface_rx) = watch::channel(initial_surface);
@@ -223,8 +297,8 @@ pub fn spawn_club_field_bridge_with_retry(
 
     let session = FieldSession {
         addr,
-        key: FieldKey::new(target.owner.clone(), target.name.clone()),
-        canonical: target.canonical(),
+        pinned_target,
+        active_target: Arc::clone(&active_target),
         blueprint,
         boot_instant,
         retry_delay,
@@ -247,7 +321,7 @@ pub fn spawn_club_field_bridge_with_retry(
         .ok();
 
     FieldBridgeHandle {
-        target,
+        active_target,
         shared_buffer,
         connected,
         surface_tx,
@@ -256,12 +330,94 @@ pub fn spawn_club_field_bridge_with_retry(
     }
 }
 
+// ───────────────────────── 単一接続 List + Join ─────────────────────────
+
+#[derive(Deserialize)]
+struct WirePresenceListReply {
+    fields: Vec<ListedFieldEntry>,
+}
+
+async fn connect_and_join_field_slave(
+    addr: SocketAddr,
+    pinned_target: Option<&ClubFieldTarget>,
+) -> Result<(ClubFieldTarget, ConnectedSlave), JoinError> {
+    let client =
+        ProtocolClient::insecure_localhost().map_err(|e| JoinError::Network(e.to_string()))?;
+    let feed_acceptor = FeedAcceptor::register(&client, FEED).await;
+
+    let entered = async {
+        client
+            .connect(&addr.to_string())
+            .await
+            .map_err(|e| JoinError::Network(e.to_string()))?;
+        let presence = Arc::new(
+            client
+                .open_channel(PRESENCE)
+                .await
+                .map_err(|e| JoinError::Network(e.to_string()))?,
+        );
+
+        let resolved = match pinned_target {
+            Some(pinned) => pinned.clone(),
+            None => {
+                let discovered = match tokio::time::timeout(
+                    PRESENCE_LIST_TIMEOUT,
+                    presence.request::<_, WirePresenceListReply>(PRESENCE_LIST_METHOD, &json!({})),
+                )
+                .await
+                {
+                    Ok(Ok(reply)) => select_preferred_listed_field(&reply.fields),
+                    _ => None,
+                };
+                discovered.unwrap_or_else(ClubFieldTarget::default_studio)
+            }
+        };
+
+        let join_req = JoinRequest {
+            owner: resolved.owner.clone(),
+            name: resolved.name.clone(),
+        };
+        let reply: JoinReply = presence
+            .request(JOIN, &join_req)
+            .await
+            .map_err(|e| JoinError::Network(e.to_string()))?;
+        let snapshot = match reply {
+            JoinReply::Joined(s) => s,
+            JoinReply::Refused { error } => return Err(JoinError::Refused(error)),
+        };
+
+        let info = snapshot.info();
+        let joined_target = {
+            let candidate = if info.owner.is_empty() {
+                format!("#{}", info.name)
+            } else {
+                format!("@{}#{}", info.owner, info.name)
+            };
+            ClubFieldTarget::parse(&candidate).unwrap_or(resolved)
+        };
+        let feed_stream = feed_acceptor.wait(FEED_PATIENCE).await?;
+        Ok((joined_target, snapshot.into_sync(), presence, feed_stream))
+    }
+    .await;
+
+    match entered {
+        Ok((joined_target, sync_snap, presence, feed_stream)) => {
+            let slave = ConnectedSlave::attach(sync_snap, presence, feed_stream, client);
+            Ok((joined_target, slave))
+        }
+        Err(err) => {
+            let _ = client.disconnect().await;
+            Err(err)
+        }
+    }
+}
+
 // ───────────────────────── セッション ─────────────────────────
 
 struct FieldSession {
     addr: SocketAddr,
-    key: FieldKey,
-    canonical: String,
+    pinned_target: Option<ClubFieldTarget>,
+    active_target: Arc<Mutex<ClubFieldTarget>>,
     blueprint: SpaceBlueprint,
     boot_instant: Instant,
     retry_delay: Duration,
@@ -302,17 +458,22 @@ impl FieldSession {
                 break;
             }
             let joined = tokio::select! {
-                j = FieldSlave::join(self.addr, &self.key) => j,
+                j = connect_and_join_field_slave(self.addr, self.pinned_target.as_ref()) => j,
                 _ = shutdown_rx.changed() => break,
             };
-            let mut slave = match joined {
-                Ok(slave) => slave,
+            let (joined_target, mut slave) = match joined {
+                Ok(pair) => pair,
                 Err(err) => {
                     if !reported_unreachable {
                         reported_unreachable = true;
+                        let want = self
+                            .pinned_target
+                            .as_ref()
+                            .map(ClubFieldTarget::canonical)
+                            .unwrap_or_else(|| "auto(presence.List)".to_string());
                         eprintln!(
-                            "[field] {} @ {} not reachable ({err}); retrying quietly every {:?}",
-                            self.canonical, self.addr, self.retry_delay
+                            "[field] {want} @ {} not reachable ({err}); retrying quietly every {:?}",
+                            self.addr, self.retry_delay
                         );
                     }
                     tokio::select! {
@@ -322,7 +483,11 @@ impl FieldSession {
                 }
             };
             reported_unreachable = false;
-            println!("[field] joined {} @ {}", self.canonical, self.addr);
+            let joined_canonical = joined_target.canonical();
+            if let Ok(mut guard) = self.active_target.lock() {
+                *guard = joined_target;
+            }
+            println!("[field] joined {joined_canonical} @ {}", self.addr);
 
             let end = self
                 .drive_session(&mut slave, &mut surface_rx, &mut shutdown_rx)
@@ -340,7 +505,7 @@ impl FieldSession {
                         break;
                     }
                     (self.notify)(FieldUiNotification::Disconnected);
-                    eprintln!("[field] left {} (connection lost)", self.canonical);
+                    eprintln!("[field] left {joined_canonical} (connection lost)");
                     tokio::select! {
                         _ = tokio::time::sleep(self.retry_delay) => {}
                         _ = shutdown_rx.changed() => break,
@@ -353,7 +518,7 @@ impl FieldSession {
 
     async fn drive_session(
         &self,
-        slave: &mut FieldSlave,
+        slave: &mut ConnectedSlave,
         surface_rx: &mut watch::Receiver<ControlSurfaceState>,
         shutdown_rx: &mut watch::Receiver<bool>,
     ) -> SessionEnd {
@@ -514,7 +679,7 @@ impl FieldSession {
 
 /// 差分を compact JSON で `set_bytes` し、確定した `vision.*` の `rev` を `own_vision_revs` に記録する。
 async fn send_outbound_items(
-    slave: &FieldSlave,
+    slave: &ConnectedSlave,
     items: Vec<OutboundFeedItem>,
     own_vision_revs: &mut BTreeMap<String, BTreeSet<u64>>,
     shutdown_rx: &mut watch::Receiver<bool>,

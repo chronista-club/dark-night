@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Action: mem_1CiBSxF9KDowZnMwArUpgN
-# VP Chains からローカル常駐 club-field (#studio @ [::1]:7879) を操作する薄いラッパー。
+# VP Chains からローカル常駐 club-field (@ [::1]:7879) を操作する薄いラッパー。
 # 退避済みバイナリ (~/.local/share/club-field/bin/field) があればビルド待ちゼロで直接呼び、
 # 初回 field:up 時のみ隣接 ../club-field から release ビルドしてステージング起動する。
 set -euo pipefail
@@ -39,7 +39,7 @@ case "$ACTION" in
             echo "✗ club-field が見つかりません ($STAGED_BIN または ../club-field/Cargo.toml)" >&2
             exit 1
         }
-        echo "→ 初回ステージング: $MANIFEST から release ビルドして #studio を常駐起動します"
+        echo "→ 初回ステージング: $MANIFEST から release ビルドして club-field を常駐起動します"
         exec cargo run --release --manifest-path "$MANIFEST" --bin field -- up -d
         ;;
     ps)
@@ -52,7 +52,7 @@ case "$ACTION" in
                 exec "$CANDIDATE_BIN" ps
             fi
         fi
-        echo "field #studio: stopped (not staged yet — run 'field:up' to start)"
+        echo "field: stopped (not staged yet — run 'field:up' to start)"
         ;;
     down)
         if [ -x "$STAGED_BIN" ]; then

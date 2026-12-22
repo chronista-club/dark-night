@@ -4,12 +4,13 @@
 use night_core::{
     AppLocale, CUE_SLOT, ClubFieldTarget, ControlSurfaceState, ENERGY_SLOT, FieldHudStatus,
     FieldResonanceBuffer, FieldTargetError, FieldVisionDirective, FieldVisionPlanner, HudSnapshot,
-    LiveResonanceSources, Lpd8Knob, Lpd8Pad, OutboundSurfaceTracker, PULSE_SLOT, ResonanceInput,
-    ResonanceSource, SOUND_BASS_SLOT, SOUND_DRUMS_SLOT, SOUND_GUITAR_SLOT, SOUND_KBD_SLOT,
-    SoundStemKind, SpaceBlueprint, TimeUs, VISION_CAMERA_SLOT, VISION_LIGHT_SLOT,
-    apply_vision_directive, camera_index_to_vision_rig, evaluate_space, format_localized_hud_title,
-    format_localized_hud_title_with_field, parse_vision_directive,
-    resolve_effective_resonance_with_field, vision_rig_to_camera_index,
+    ListedFieldEntry, LiveResonanceSources, Lpd8Knob, Lpd8Pad, OutboundSurfaceTracker,
+    PRESENCE_LIST_METHOD, PULSE_SLOT, ResonanceInput, ResonanceSource, SOUND_BASS_SLOT,
+    SOUND_DRUMS_SLOT, SOUND_GUITAR_SLOT, SOUND_KBD_SLOT, SoundStemKind, SpaceBlueprint, TimeUs,
+    VISION_CAMERA_SLOT, VISION_LIGHT_SLOT, apply_vision_directive, camera_index_to_vision_rig,
+    evaluate_space, format_localized_hud_title, format_localized_hud_title_with_field,
+    parse_and_select_listed_field, parse_vision_directive, resolve_effective_resonance_with_field,
+    select_preferred_listed_field, vision_rig_to_camera_index,
 };
 use serde_json::json;
 
@@ -79,6 +80,48 @@ fn req_fld_001_rejects_malformed_addresses() {
             "input {raw:?} must be rejected as {expected:?}"
         );
     }
+}
+
+#[test]
+fn req_fld_001_selects_preferred_listed_field_local_owner_first_then_first_valid() {
+    assert_eq!(PRESENCE_LIST_METHOD, "List");
+
+    // owner == "" (#hq) が先頭以外にあってもローカル手元 Field を最優先する
+    let picked = parse_and_select_listed_field(&bytes(json!({
+        "fields": [
+            { "owner": "anycreative", "name": "shared" },
+            { "owner": "", "name": "hq" },
+            { "owner": "", "name": "second-local" }
+        ]
+    })));
+    assert_eq!(picked, Some(ClubFieldTarget::parse("#hq").unwrap()));
+
+    // owner == "" が無ければ最初の有効な fields[0] を選ぶ（不正エントリはスキップ）
+    let fallback_owned = select_preferred_listed_field(&[
+        ListedFieldEntry {
+            owner: String::new(),
+            name: "bad name".to_string(),
+        },
+        ListedFieldEntry {
+            owner: "anycreative".to_string(),
+            name: "hq".to_string(),
+        },
+        ListedFieldEntry {
+            owner: "world".to_string(),
+            name: "field".to_string(),
+        },
+    ]);
+    assert_eq!(
+        fallback_owned,
+        Some(ClubFieldTarget::parse("@anycreative#hq").unwrap())
+    );
+
+    // 空リストや壊れた JSON は None（呼び出し側で #studio フォールバック）
+    assert_eq!(
+        parse_and_select_listed_field(&bytes(json!({ "fields": [] }))),
+        None
+    );
+    assert_eq!(parse_and_select_listed_field(b"not-json"), None);
 }
 
 // ───────────── REQ-FLD-002: 4 パートステム (sound.*) / Pulse / Cue ─────────────

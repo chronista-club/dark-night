@@ -1,7 +1,7 @@
 # 11. `club-field` FieldSlave 双方向共鳴 設計（統一 SSOT スキーマ）
 
 > **Status**: Active
-> **Related**: spec 11 (`docs/spec/11-club-field-resonance.md`), design 04 (`docs/design/04-floor-burst-resonance.md`), design 10 (`docs/design/10-standalone-demo-and-i18n.md`), `mem_1CiCXmYmkiPEX9Fz33J2Vw`, `mem_1CiBoJfWAz2HpqqSsT4zsL`, `mem_1CiCXQBCda1Bm4EcTt3V2a`
+> **Related**: spec 11 (`docs/spec/11-club-field-resonance.md`), design 04 (`docs/design/04-floor-burst-resonance.md`), design 10 (`docs/design/10-standalone-demo-and-i18n.md`), `mem_1CiGQPaCAiXNcKth2AEVGE`, `mem_1CiGQ2N7oEWaxU7eZrnL54`, `mem_1CiCXmYmkiPEX9Fz33J2Vw`, `mem_1CiBoJfWAz2HpqqSsT4zsL`, `mem_1CiCXQBCda1Bm4EcTt3V2a`
 > **対象**: `crates/night-core/src/{field_resonance,eval,demo,locale}.rs`, `crates/dark-night/src/{field_bridge,main}.rs`
 
 ## Abstract
@@ -21,7 +21,7 @@ flowchart LR
     end
 
     subgraph FD["club-field ([::1]:7879)"]
-        Studio["Field #studio (SSOT Origin)<br/>sound.{guitar,bass,drums,kbd}<br/>.pulse / .cue<br/>vision.{camera,light}"]
+        Studio["Field #hq (presence.List SSOT Origin)<br/>sound.{guitar,bass,drums,kbd}<br/>.pulse / .cue<br/>vision.{camera,light}"]
     end
 
     subgraph DN["DarkNight (macOS)"]
@@ -96,6 +96,11 @@ flowchart LR
 
 ### 5. `.cue` のグローバル単調増加 `seq`
 - `FieldVisionPlanner` は `FieldResonanceBuffer::last_cue_seq()`（snapshot および他メンバーのライブ `.cue` から観測した最大 `seq`）と自身の送信カウンタ `cue_seq_floor` を比較し、常に `max(observed, cue_seq_floor) + 1` で採番して `{"seq": next_seq, "kind": "drop", "label": "dark-night"}` を送出する。
+
+### 6. `presence.List` によるローカル Field（`#hq`）自動追従
+- ローカルでどの Field 名を開くかの正本は `club-field`（`field up -d --field '#hq'`）1 か所とし、`DarkNight` は `--field` も `DARK_NIGHT_FIELD_TARGET` も明示指定されていないとき（`pinned_target == None`）、単一の `presence` チャネル上で `Join` の直前に `List`（入力 `{}`、2 秒タイムアウト）を発行する。
+- `select_preferred_listed_field` は返却された `fields` のうち正規アドレス検査を通過したエントリから **手元 Field（`owner == ""`、例 `#hq`）** を最優先で選び、手元 Field が無い場合は最初の有効エントリ `fields[0]` を選ぶ。`List` 未対応の旧 `club-field`（`send_error("unknown_request")`）でも同一 `presence` チャネルは閉じないため、そのまま `#studio` へフォールバックして `Join` できる。
+- 再接続のたびに `presence.List` を再評価し、`JoinReply` で確定した `joined_target` を `FieldBridgeHandle::target_canonical()` および `BunkerLiveApp` の HUD（`Field:#hq`）へ即時反映する。
 
 ## やってはいけないこと
 
