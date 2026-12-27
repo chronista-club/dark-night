@@ -113,9 +113,11 @@ fn req_fld_001_cli_accepts_field_flags_and_rejects_malformed_target() {
         .arg(&club)
         .args([
             "--field",
-            "@anycreative#anycreative-hq",
+            "@anycreative~anycreative-hq",
             "--field-addr",
             "[::1]:7879",
+            "--field-token",
+            "eyJhbGciOiJFZERTQSJ9.test.sig",
             "--no-field",
         ])
         .output()
@@ -124,6 +126,19 @@ fn req_fld_001_cli_accepts_field_flags_and_rejects_malformed_target() {
         ok.status.success(),
         "stderr: {}",
         String::from_utf8_lossy(&ok.stderr)
+    );
+
+    let bad_room_hash = std::process::Command::new(exe)
+        .args(["--check", "--club"])
+        .arg(&club)
+        .args(["--field", "#hq"])
+        .output()
+        .expect("run dark-night --check");
+    assert!(!bad_room_hash.status.success(), "`#hq` must be rejected");
+    assert!(
+        String::from_utf8_lossy(&bad_room_hash.stderr).contains("Room"),
+        "stderr must guide user that # is Room symbol: {}",
+        String::from_utf8_lossy(&bad_room_hash.stderr)
     );
 
     let bad = std::process::Command::new(exe)

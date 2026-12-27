@@ -26,52 +26,76 @@ fn bunker() -> SpaceBlueprint {
     SpaceBlueprint::parse_kdl(&kdl).expect("parse bunker.kdl")
 }
 
-// ───────────────────────── REQ-FLD-001: 正規アドレス ─────────────────────────
+// ───────────────────────── REQ-FLD-001: 正規アドレス (~<name> / @<owner>~<name>) ─────────────────────────
 
 #[test]
-fn req_fld_001_parses_two_canonical_address_forms_and_defaults_to_studio() {
-    let studio = ClubFieldTarget::default_studio();
-    assert_eq!(studio.owner, "");
-    assert_eq!(studio.name, "studio");
-    assert_eq!(studio.canonical(), "#studio");
-    assert_eq!(studio.to_string(), "#studio");
+fn req_fld_001_parses_two_canonical_tilde_forms_normalizes_fullwidth_and_defaults_to_hq() {
+    let hq = ClubFieldTarget::default_hq();
+    assert_eq!(hq.owner, "");
+    assert_eq!(hq.name, "hq");
+    assert_eq!(hq.canonical(), "~hq");
+    assert_eq!(hq.to_string(), "~hq");
+    assert_eq!(ClubFieldTarget::default(), hq);
 
-    let short = ClubFieldTarget::parse("#studio").unwrap();
-    assert_eq!(short, studio);
+    let short = ClubFieldTarget::parse("~hq").unwrap();
+    assert_eq!(short, hq);
 
-    let owned: ClubFieldTarget = "@anycreative#anycreative-hq".parse().unwrap();
+    // 全角チルダ 〜 (U+301C) / ～ (U+FF5E) は半角 ~ に正規化して読む
+    assert_eq!(ClubFieldTarget::parse("〜hq").unwrap().canonical(), "~hq");
+    assert_eq!(ClubFieldTarget::parse("～hq").unwrap().canonical(), "~hq");
+    assert_eq!(
+        ClubFieldTarget::parse("@anycreative〜hq")
+            .unwrap()
+            .canonical(),
+        "@anycreative~hq"
+    );
+    assert_eq!(
+        ClubFieldTarget::parse("@anycreative～hq")
+            .unwrap()
+            .canonical(),
+        "@anycreative~hq"
+    );
+
+    let owned: ClubFieldTarget = "@anycreative~anycreative-hq".parse().unwrap();
     assert_eq!(owned.owner, "anycreative");
     assert_eq!(owned.name, "anycreative-hq");
-    assert_eq!(owned.canonical(), "@anycreative#anycreative-hq");
+    assert_eq!(owned.canonical(), "@anycreative~anycreative-hq");
 
     for raw in [
-        "#studio",
-        "@anycreative#anycreative-hq",
-        "@mito-mba.local#studio",
-        "@world#field",
+        "~hq",
+        "~studio",
+        "@anycreative~anycreative-hq",
+        "@mito-mba.local~studio",
+        "@world~field",
     ] {
         assert_eq!(ClubFieldTarget::parse(raw).unwrap().canonical(), raw);
     }
 }
 
 #[test]
-fn req_fld_001_rejects_malformed_addresses() {
+fn req_fld_001_rejects_room_hash_and_malformed_addresses() {
     let cases = [
         ("", FieldTargetError::Empty),
-        ("# studio", FieldTargetError::Whitespace),
-        (" #studio", FieldTargetError::Whitespace),
-        ("@any creative#hq", FieldTargetError::Whitespace),
-        ("studio", FieldTargetError::MissingHash),
-        ("@anycreative", FieldTargetError::MissingHash),
-        ("#stu#dio", FieldTargetError::MultipleHash),
-        ("@a#b#c", FieldTargetError::MultipleHash),
-        ("#", FieldTargetError::EmptyName),
-        ("@anycreative#", FieldTargetError::EmptyName),
-        ("#stu@dio", FieldTargetError::AtInName),
-        ("anycreative#hq", FieldTargetError::OwnerMissingAt),
-        ("@#studio", FieldTargetError::EmptyOwner),
-        ("@@x#studio", FieldTargetError::InvalidOwner),
-        ("@local", FieldTargetError::MissingHash),
+        ("~ studio", FieldTargetError::Whitespace),
+        (" ~hq", FieldTargetError::Whitespace),
+        ("@any creative~hq", FieldTargetError::Whitespace),
+        ("#hq", FieldTargetError::RoomHash),
+        ("#studio", FieldTargetError::RoomHash),
+        ("@anycreative#hq", FieldTargetError::RoomHash),
+        ("~st#udio", FieldTargetError::RoomHash),
+        ("studio", FieldTargetError::MissingTilde),
+        ("@anycreative", FieldTargetError::MissingTilde),
+        ("@local", FieldTargetError::MissingTilde),
+        ("~stu~dio", FieldTargetError::MultipleTilde),
+        ("〜stu～dio", FieldTargetError::MultipleTilde),
+        ("@a~b~c", FieldTargetError::MultipleTilde),
+        ("~", FieldTargetError::EmptyName),
+        ("〜", FieldTargetError::EmptyName),
+        ("@anycreative~", FieldTargetError::EmptyName),
+        ("~stu@dio", FieldTargetError::AtInName),
+        ("anycreative~hq", FieldTargetError::OwnerMissingAt),
+        ("@~studio", FieldTargetError::EmptyOwner),
+        ("@@x~studio", FieldTargetError::InvalidOwner),
     ];
     for (raw, expected) in cases {
         assert_eq!(
@@ -80,13 +104,15 @@ fn req_fld_001_rejects_malformed_addresses() {
             "input {raw:?} must be rejected as {expected:?}"
         );
     }
+    let room_err = ClubFieldTarget::parse("#hq").unwrap_err().to_string();
+    assert!(room_err.contains("Room"), "{room_err}");
 }
 
 #[test]
 fn req_fld_001_selects_preferred_listed_field_local_owner_first_then_first_valid() {
     assert_eq!(PRESENCE_LIST_METHOD, "List");
 
-    // owner == "" (#hq) が先頭以外にあってもローカル手元 Field を最優先する
+    // owner == "" (~hq) が先頭以外にあってもローカル手元 Field を最優先する
     let picked = parse_and_select_listed_field(&bytes(json!({
         "fields": [
             { "owner": "anycreative", "name": "shared" },
@@ -94,13 +120,21 @@ fn req_fld_001_selects_preferred_listed_field_local_owner_first_then_first_valid
             { "owner": "", "name": "second-local" }
         ]
     })));
-    assert_eq!(picked, Some(ClubFieldTarget::parse("#hq").unwrap()));
+    assert_eq!(picked, Some(ClubFieldTarget::parse("~hq").unwrap()));
 
-    // owner == "" が無ければ最初の有効な fields[0] を選ぶ（不正エントリはスキップ）
+    // owner == "" が無ければ最初の有効な fields[0] を選ぶ（空白・#・~ を含む不正エントリはスキップ）
     let fallback_owned = select_preferred_listed_field(&[
         ListedFieldEntry {
             owner: String::new(),
             name: "bad name".to_string(),
+        },
+        ListedFieldEntry {
+            owner: String::new(),
+            name: "room#bad".to_string(),
+        },
+        ListedFieldEntry {
+            owner: String::new(),
+            name: "dup〜bad".to_string(),
         },
         ListedFieldEntry {
             owner: "anycreative".to_string(),
@@ -113,10 +147,10 @@ fn req_fld_001_selects_preferred_listed_field_local_owner_first_then_first_valid
     ]);
     assert_eq!(
         fallback_owned,
-        Some(ClubFieldTarget::parse("@anycreative#hq").unwrap())
+        Some(ClubFieldTarget::parse("@anycreative~hq").unwrap())
     );
 
-    // 空リストや壊れた JSON は None（呼び出し側で #studio フォールバック）
+    // 空リストや壊れた JSON は None（呼び出し側で ~hq フォールバック）
     assert_eq!(
         parse_and_select_listed_field(&bytes(json!({ "fields": [] }))),
         None
@@ -498,8 +532,8 @@ fn req_fld_002_arbitrates_floor_burst_over_field_over_demo_and_preserves_burst_t
         field
     );
 
-    let studio = FieldHudStatus {
-        canonical: "#studio",
+    let hq_hud = FieldHudStatus {
+        canonical: "~hq",
         has_signal: true,
     };
     let snap = HudSnapshot {
@@ -517,8 +551,8 @@ fn req_fld_002_arbitrates_floor_burst_over_field_over_demo_and_preserves_burst_t
         floor_pct: 64,
         blackout: false,
     };
-    let title = format_localized_hud_title_with_field(AppLocale::En, &snap, Some(studio));
-    assert!(title.contains("| Field:#studio]"), "{title}");
+    let title = format_localized_hud_title_with_field(AppLocale::En, &snap, Some(hq_hud));
+    assert!(title.contains("| Field:~hq]"), "{title}");
     assert_eq!(
         format_localized_hud_title_with_field(AppLocale::En, &snap, None),
         format_localized_hud_title(AppLocale::En, &snap)

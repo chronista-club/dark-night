@@ -489,10 +489,12 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "club-field"
-version = "0.1.0"
-source = "git+https://github.com/chronista-club/club-field.git?rev=5fd9aa801aea3b68855763a4b84a86f5e586e266#5fd9aa801aea3b68855763a4b84a86f5e586e266"
+version = "0.2.0"
+source = "git+https://github.com/chronista-club/club-field.git?rev=4c34aeaf096136d74f15cb0de7be3fa27df41242#4c34aeaf096136d74f15cb0de7be3fa27df41242"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
+ "base64 0.23.1",
  "bytes",
  "clap",
  "club-unison",

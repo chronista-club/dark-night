@@ -60,7 +60,7 @@ struct DarkNightMacTests {
             cameraRig: "wide",
             blackout: false,
             released: true,
-            fieldTarget: "#studio",
+            fieldTarget: "~hq",
             fieldScope: .loopback,
             fieldConnected: true,
             ssot: ssot,
@@ -111,61 +111,97 @@ struct DarkNightMacTests {
     // MARK: - REQ-WIN-003: club-field Principal アドレス・SSOT 投影・エコーループ抑止
 
     @Test func reqWin003FieldTargetScopesProjectionAndLoopFreeSyncTracker() throws {
-        let studio = try #require(ClubFieldTarget("#studio"))
-        #expect(studio.owner.isEmpty)
-        #expect(studio.name == "studio")
-        #expect(studio.scope == .loopback)
-        #expect(!studio.isHubPublishable)
+        let hq = try #require(ClubFieldTarget("~hq"))
+        #expect(hq.owner.isEmpty)
+        #expect(hq.name == "hq")
+        #expect(hq.canonical == "~hq")
+        #expect(hq.scope == .loopback)
+        #expect(!hq.isHubPublishable)
 
-        let lan = try #require(ClubFieldTarget("@mito-mba.local#studio"))
+        // 全角チルダ 〜 (U+301C) / ～ (U+FF5E) の正規化
+        #expect(ClubFieldTarget("〜hq")?.canonical == "~hq")
+        #expect(ClubFieldTarget("～hq")?.canonical == "~hq")
+        #expect(ClubFieldTarget("@anycreative〜hq")?.canonical == "@anycreative~hq")
+        #expect(ClubFieldTarget("@anycreative～hq")?.canonical == "@anycreative~hq")
+
+        let lan = try #require(ClubFieldTarget("@mito-mba.local~studio"))
         #expect(lan.scope == .lan)
         #expect(!lan.isHubPublishable)
 
-        let shared = try #require(ClubFieldTarget("@anycreative#hq"))
+        let shared = try #require(ClubFieldTarget("@anycreative~hq"))
         #expect(shared.scope == .hubShared)
         #expect(shared.isHubPublishable)
 
-        let world = try #require(ClubFieldTarget("@world#field"))
+        let world = try #require(ClubFieldTarget("@world~field"))
         #expect(world.scope == .hubPublic)
         #expect(world.isHubPublishable)
 
         #expect(ClubFieldTarget("") == nil)
         #expect(ClubFieldTarget("studio") == nil)
-        #expect(ClubFieldTarget("@#studio") == nil)
-        #expect(ClubFieldTarget("#a#b") == nil)
+        #expect(ClubFieldTarget(" ~hq") == nil)
+        #expect(ClubFieldTarget("~hq ") == nil)
+        #expect(ClubFieldTarget("#hq") == nil)
+        #expect(ClubFieldTarget("#studio") == nil)
+        #expect(ClubFieldTarget("@anycreative#hq") == nil)
+        #expect(ClubFieldTarget("@~studio") == nil)
+        #expect(ClubFieldTarget("~a~b") == nil)
+        #expect(ClubFieldTarget.parseError("") == .empty)
+        #expect(ClubFieldTarget.parseError("   ") == .whitespace)
+        #expect(ClubFieldTarget.parseError(" ~hq") == .whitespace)
+        #expect(ClubFieldTarget.parseError("~hq ") == .whitespace)
+        #expect(ClubFieldTarget.parseError(" #hq") == .whitespace)
+        #expect(ClubFieldTarget.parseError("#hq") == .roomHash)
 
-        // presence.List 自動検出と明示ターゲット固定の解決契約
+        // presence.List 自動検出と明示ターゲット固定・join_token 解決契約
         let autoCfg = ClubFieldConfig.resolve(arguments: ["dark-night"], environment: [:])
         #expect(autoCfg.enabled)
         #expect(autoCfg.isAutoDiscover)
         #expect(autoCfg.pinnedTarget == nil)
-        #expect(autoCfg.target == .defaultStudio)
+        #expect(autoCfg.target == .defaultHq)
+        #expect(autoCfg.joinToken == nil)
 
         let pinnedEnvCfg = ClubFieldConfig.resolve(
             arguments: ["dark-night"],
-            environment: ["DARK_NIGHT_FIELD_TARGET": "@anycreative#hq"]
+            environment: [
+                "DARK_NIGHT_FIELD_TARGET": "@anycreative~hq",
+                "CLUB_FIELD_JOIN_TOKEN": "secret-club-jwt",
+            ]
         )
         #expect(!pinnedEnvCfg.isAutoDiscover)
-        #expect(pinnedEnvCfg.pinnedTarget?.canonical == "@anycreative#hq")
-        #expect(pinnedEnvCfg.target.canonical == "@anycreative#hq")
+        #expect(pinnedEnvCfg.pinnedTarget?.canonical == "@anycreative~hq")
+        #expect(pinnedEnvCfg.target.canonical == "@anycreative~hq")
+        #expect(pinnedEnvCfg.joinToken == "secret-club-jwt")
+        #expect(!String(reflecting: pinnedEnvCfg).contains("secret-club-jwt"))
 
         let pinnedCliCfg = ClubFieldConfig.resolve(
-            arguments: ["dark-night", "--field", "#hq"],
-            environment: ["DARK_NIGHT_FIELD_TARGET": "@anycreative#hq"]
+            arguments: ["dark-night", "--field", "〜hq", "--field-token", "cli-override-jwt"],
+            environment: [
+                "DARK_NIGHT_FIELD_TARGET": "@anycreative~hq",
+                "DARK_NIGHT_FIELD_TOKEN": "env-dn-jwt",
+                "CLUB_FIELD_JOIN_TOKEN": "secret-club-jwt",
+            ]
         )
         #expect(!pinnedCliCfg.isAutoDiscover)
-        #expect(pinnedCliCfg.pinnedTarget?.canonical == "#hq")
+        #expect(pinnedCliCfg.pinnedTarget?.canonical == "~hq")
+        #expect(pinnedCliCfg.joinToken == "cli-override-jwt")
+        #expect(!String(reflecting: pinnedCliCfg).contains("cli-override-jwt"))
 
-        // presence.List 応答の自動選択: owner == "" (#hq) 最優先、無ければ fields[0]、空/不正なら nil
+        let emptyTokenCfg = ClubFieldConfig.resolve(
+            arguments: ["dark-night"],
+            environment: ["CLUB_FIELD_JOIN_TOKEN": "   "]
+        )
+        #expect(emptyTokenCfg.joinToken == nil)
+
+        // presence.List 応答の自動選択: owner == "" (~hq) 最優先、無ければ fields[0]、空/不正なら nil
         let discoveredLocal = ClubFieldProtocol.parseAndSelectListedField(
             Data(#"{"fields":[{"owner":"anycreative","name":"shared"},{"owner":"","name":"hq"}]}"#.utf8)
         )
-        #expect(discoveredLocal?.canonical == "#hq")
+        #expect(discoveredLocal?.canonical == "~hq")
 
         let discoveredFirstOwned = ClubFieldProtocol.parseAndSelectListedField(
-            Data(#"{"fields":[{"owner":"","name":"bad name"},{"owner":"anycreative","name":"hq"}]}"#.utf8)
+            Data(#"{"fields":[{"owner":"","name":"hq "},{"owner":"","name":"bad name"},{"owner":"","name":"bad#room"},{"owner":"anycreative","name":"hq"}]}"#.utf8)
         )
-        #expect(discoveredFirstOwned?.canonical == "@anycreative#hq")
+        #expect(discoveredFirstOwned?.canonical == "@anycreative~hq")
 
         #expect(ClubFieldProtocol.parseAndSelectListedField(Data(#"{"fields":[]}"#.utf8)) == nil)
         #expect(ClubFieldProtocol.parseAndSelectListedField(Data("invalid".utf8)) == nil)
@@ -282,7 +318,7 @@ struct DarkNightMacTests {
 
     @MainActor
     @Test func reqWin004NightEngineBridgeStandbyAndBlackoutKnobProtection() {
-        let appState = DarkNightAppState(fieldConfig: ClubFieldConfig(enabled: false, address: .defaultValue, target: .defaultStudio))
+        let appState = DarkNightAppState(fieldConfig: ClubFieldConfig(enabled: false, address: .defaultValue, target: .defaultHq))
         #expect(appState.visionProTargetPort == 7889)
 
         let engine = NightEngineBridge()

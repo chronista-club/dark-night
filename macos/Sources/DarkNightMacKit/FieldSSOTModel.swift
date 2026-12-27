@@ -1,6 +1,6 @@
 // Action: mem_1CiDbnCiW33pxJQW5eHnut
 // Spec: docs/spec/12-shin-main-window-and-stages.md (REQ-WIN-003)
-// club-field (#studio) Principal アドレス・4段階スコープ・FieldSSOTSnapshot 投影・エコーループ抑止プランナ
+// club-field (~hq / @owner~name) Principal アドレス・4段階スコープ・FieldSSOTSnapshot 投影・エコーループ抑止プランナ
 
 import CreoUI
 import Foundation
@@ -76,8 +76,38 @@ public enum ClubFieldScope: String, CaseIterable, Codable, Sendable {
     }
 }
 
+public enum ClubFieldTargetError: String, Equatable, Error, Sendable {
+    case empty
+    case whitespace
+    case roomHash
+    case missingTilde
+    case multipleTilde
+    case emptyName
+    case atInName
+    case ownerMissingAt
+    case emptyOwner
+    case invalidOwner
+
+    public func localizedGuidance(in language: AppLanguage) -> String {
+        switch self {
+        case .roomHash:
+            return language.text(
+                "'#' is a Room symbol; use '~<name>' or '@<owner>~<name>' for a Field",
+                "`#` は Room の記号です。Field は `~<name>` か `@<owner>~<name>` の形で指定してください",
+                "'#' ist ein Room-Symbol; verwende '~<name>' oder '@<owner>~<name>' für ein Field"
+            )
+        default:
+            return language.text(
+                "Invalid Field address (expected '~<name>' or '@<owner>~<name>')",
+                "Field アドレスが不正です（`~<name>` または `@<owner>~<name>`）",
+                "Ungültige Field-Adresse ('~<name>' oder '@<owner>~<name>' erwartet)"
+            )
+        }
+    }
+}
+
 public struct ClubFieldTarget: Equatable, Sendable {
-    public static let defaultStudio = ClubFieldTarget(owner: "", name: "studio")
+    public static let defaultHq = ClubFieldTarget(owner: "", name: "hq")
 
     public let owner: String
     public let name: String
@@ -87,31 +117,54 @@ public struct ClubFieldTarget: Equatable, Sendable {
         self.name = name
     }
 
-    public init?(_ raw: String) {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains(where: \.isWhitespace) else { return nil }
+    public static func parse(_ raw: String) -> Result<ClubFieldTarget, ClubFieldTargetError> {
+        guard !raw.isEmpty else { return .failure(.empty) }
+        guard !raw.unicodeScalars.contains(where: \.properties.isWhitespace) else {
+            return .failure(.whitespace)
+        }
+        guard !raw.contains("#") else { return .failure(.roomHash) }
 
-        let parts = trimmed.split(separator: "#", omittingEmptySubsequences: false)
-        guard parts.count == 2 else { return nil }
+        let normalized = raw
+            .replacingOccurrences(of: "\u{301C}", with: "~")
+            .replacingOccurrences(of: "\u{FF5E}", with: "~")
+
+        let parts = normalized.split(separator: "~", omittingEmptySubsequences: false)
+        if parts.count < 2 { return .failure(.missingTilde) }
+        if parts.count > 2 { return .failure(.multipleTilde) }
 
         let ownerPart = parts[0]
         let namePart = parts[1]
-        guard !namePart.isEmpty, !namePart.contains("@") else { return nil }
+        guard !namePart.isEmpty else { return .failure(.emptyName) }
+        guard !namePart.contains("@") else { return .failure(.atInName) }
 
+        let resolvedOwner: String
         if ownerPart.isEmpty {
-            self.owner = ""
+            resolvedOwner = ""
         } else if ownerPart.hasPrefix("@") {
             let handle = ownerPart.dropFirst()
-            guard !handle.isEmpty, !handle.contains("@") else { return nil }
-            self.owner = String(handle)
+            guard !handle.isEmpty else { return .failure(.emptyOwner) }
+            guard !handle.contains("@") else { return .failure(.invalidOwner) }
+            resolvedOwner = String(handle)
         } else {
-            return nil
+            return .failure(.ownerMissingAt)
         }
-        self.name = String(namePart)
+        return .success(ClubFieldTarget(owner: resolvedOwner, name: String(namePart)))
+    }
+
+    public static func parseError(_ raw: String) -> ClubFieldTargetError? {
+        switch parse(raw) {
+        case .success: return nil
+        case .failure(let err): return err
+        }
+    }
+
+    public init?(_ raw: String) {
+        guard case .success(let target) = Self.parse(raw) else { return nil }
+        self = target
     }
 
     public var canonical: String {
-        owner.isEmpty ? "#\(name)" : "@\(owner)#\(name)"
+        owner.isEmpty ? "~\(name)" : "@\(owner)~\(name)"
     }
 
     public var scope: ClubFieldScope {
@@ -169,34 +222,56 @@ public struct ClubFieldAddress: Equatable, Sendable {
     public var unison: Endpoint { .host(host, port: port) }
 }
 
-public struct ClubFieldConfig: Equatable, Sendable {
+public struct ClubFieldConfig: Equatable, Sendable, CustomDebugStringConvertible {
     public let enabled: Bool
     public let address: ClubFieldAddress
     /// CLI `--field`・環境変数 `DARK_NIGHT_FIELD_TARGET`・または UI 手動切替で明示されたターゲット。
-    /// `nil` のときは接続のたび `presence.List` から手元 Field（`#hq` 等）を自動選択し、`List` 未対応時のみ `#studio` にフォールバックする。
+    /// `nil` のときは接続のたび `presence.List` から手元 Field（`~hq` 等）を自動選択し、`List` 未対応時のみ `~hq` にフォールバックする。
     public let pinnedTarget: ClubFieldTarget?
-    /// 現在有効（または自動検出前の初期フォールバック）なターゲット。自動追従で `#hq` へ入場すると `#hq` に更新される。
+    /// 現在有効（または自動検出前の初期フォールバック）なターゲット。自動追従で `~hq` へ入場すると `~hq` に更新される。
     public var target: ClubFieldTarget
+    /// Chronista Hub が署名した入場券（EdDSA JWT）。ログへの漏洩を防ぐため `debugDescription` ではマスクする。
+    public let joinToken: String?
 
     public var isAutoDiscover: Bool { pinnedTarget == nil }
 
-    public init(enabled: Bool, address: ClubFieldAddress, target: ClubFieldTarget) {
+    public var debugDescription: String {
+        let tokenMask = joinToken == nil ? "nil" : "\"…\""
+        return "ClubFieldConfig(enabled: \(enabled), address: \(address.canonical), pinnedTarget: \(pinnedTarget?.canonical ?? "nil"), target: \(target.canonical), joinToken: \(tokenMask))"
+    }
+
+    public init(
+        enabled: Bool,
+        address: ClubFieldAddress,
+        target: ClubFieldTarget,
+        joinToken: String? = nil
+    ) {
         self.enabled = enabled
         self.address = address
         self.pinnedTarget = target
         self.target = target
+        self.joinToken = Self.normalizeToken(joinToken)
     }
 
     public init(
         enabled: Bool,
         address: ClubFieldAddress,
         pinnedTarget: ClubFieldTarget?,
-        fallbackTarget: ClubFieldTarget = .defaultStudio
+        fallbackTarget: ClubFieldTarget = .defaultHq,
+        joinToken: String? = nil
     ) {
         self.enabled = enabled
         self.address = address
         self.pinnedTarget = pinnedTarget
         self.target = pinnedTarget ?? fallbackTarget
+        self.joinToken = Self.normalizeToken(joinToken)
+    }
+
+    private static func normalizeToken(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 
     public static func resolve(
@@ -206,6 +281,7 @@ public struct ClubFieldConfig: Equatable, Sendable {
         var cliNoField = false
         var cliAddr: ClubFieldAddress?
         var cliTarget: ClubFieldTarget?
+        var cliToken: String?
 
         var idx = 1
         while idx < arguments.count {
@@ -217,6 +293,9 @@ public struct ClubFieldConfig: Equatable, Sendable {
                 idx += 1
             } else if arg == "--field", idx + 1 < arguments.count {
                 cliTarget = ClubFieldTarget(arguments[idx + 1])
+                idx += 1
+            } else if arg == "--field-token", idx + 1 < arguments.count {
+                cliToken = arguments[idx + 1]
                 idx += 1
             }
             idx += 1
@@ -231,13 +310,19 @@ public struct ClubFieldConfig: Equatable, Sendable {
             ?? environment["DARK_NIGHT_FIELD_ADDR"].flatMap(ClubFieldAddress.init)
             ?? .defaultValue
         let explicitTarget = cliTarget
-            ?? environment["DARK_NIGHT_FIELD_TARGET"].flatMap(ClubFieldTarget.init)
+            ?? environment["DARK_NIGHT_FIELD_TARGET"]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .flatMap(ClubFieldTarget.init)
+        let token = normalizeToken(cliToken)
+            ?? normalizeToken(environment["DARK_NIGHT_FIELD_TOKEN"])
+            ?? normalizeToken(environment["CLUB_FIELD_JOIN_TOKEN"])
 
         return ClubFieldConfig(
             enabled: enabled,
             address: address,
             pinnedTarget: explicitTarget,
-            fallbackTarget: .defaultStudio
+            fallbackTarget: .defaultHq,
+            joinToken: token
         )
     }
 }
@@ -264,7 +349,7 @@ public enum ClubFieldProtocol {
         }
 
         public var asTarget: ClubFieldTarget? {
-            let canonical = owner.isEmpty ? "#\(name)" : "@\(owner)#\(name)"
+            let canonical = owner.isEmpty ? "~\(name)" : "@\(owner)~\(name)"
             return ClubFieldTarget(canonical)
         }
     }
@@ -276,13 +361,14 @@ public enum ClubFieldProtocol {
     private struct JoinPayload: Encodable {
         let owner: String
         let name: String
+        let join_token: String?
     }
 
     private struct RefusalProbe: Decodable {
         let error: String?
     }
 
-    /// `presence.List` 結果から手元 Field（`owner == ""`、例 `#hq`）を最優先で選び、無ければ最初の有効な `fields[0]` を返す。
+    /// `presence.List` 結果から手元 Field（`owner == ""`、例 `~hq`）を最優先で選び、無ければ最初の有効な `fields[0]` を返す。
     public static func selectPreferredListedField(_ entries: [ListedFieldEntry]) -> ClubFieldTarget? {
         let valid = entries.compactMap(\.asTarget)
         return valid.first(where: { $0.owner.isEmpty }) ?? valid.first
@@ -312,11 +398,13 @@ public enum ClubFieldProtocol {
     public static func join(
         connection: Connection,
         target: ClubFieldTarget,
+        joinToken: String? = nil,
         feedPatience: Duration = UnisonSync.feedPatience
     ) async throws -> (info: ClubFieldInfo, slave: ConnectedSlave) {
         let (_, info, slave) = try await join(
             connection: connection,
             pinnedTarget: target,
+            joinToken: joinToken,
             feedPatience: feedPatience
         )
         return (info, slave)
@@ -325,6 +413,7 @@ public enum ClubFieldProtocol {
     public static func join(
         connection: Connection,
         pinnedTarget: ClubFieldTarget?,
+        joinToken: String? = nil,
         feedPatience: Duration = UnisonSync.feedPatience
     ) async throws -> (target: ClubFieldTarget, info: ClubFieldInfo, slave: ConnectedSlave) {
         let acceptor = await FeedAcceptor.register(on: connection, channel: feedChannel)
@@ -336,11 +425,11 @@ public enum ClubFieldProtocol {
             } else if let discovered = await discoverTarget(on: presence) {
                 resolvedTarget = discovered
             } else {
-                resolvedTarget = .defaultStudio
+                resolvedTarget = .defaultHq
             }
 
             let requestData = try JSONEncoder().encode(
-                JoinPayload(owner: resolvedTarget.owner, name: resolvedTarget.name)
+                JoinPayload(owner: resolvedTarget.owner, name: resolvedTarget.name, join_token: joinToken)
             )
             let replyData = try await presence.requestRaw(
                 method: UnisonSync.joinMethod,
@@ -352,7 +441,7 @@ public enum ClubFieldProtocol {
                 throw SyncError.refused(reason)
             }
             let info = try JSONDecoder().decode(ClubFieldInfo.self, from: replyData)
-            let joinedCanonical = info.owner.isEmpty ? "#\(info.name)" : "@\(info.owner)#\(info.name)"
+            let joinedCanonical = info.owner.isEmpty ? "~\(info.name)" : "@\(info.owner)~\(info.name)"
             let joinedTarget = ClubFieldTarget(joinedCanonical) ?? resolvedTarget
             let snapshot = try Snapshot(jsonData: replyData)
             let feed = try await acceptor.wait(timeout: feedPatience)

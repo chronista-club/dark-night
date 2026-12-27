@@ -66,13 +66,17 @@ struct Cli {
     #[arg(long)]
     no_burst: bool,
 
-    /// club-field to join as a FieldSlave (`#<name>` or `@<owner>#<name>`; env DARK_NIGHT_FIELD_TARGET; auto-discovers via presence.List when omitted, `#studio` fallback)
+    /// club-field to join as a FieldSlave (`~<name>` or `@<owner>~<name>`; env DARK_NIGHT_FIELD_TARGET; auto-discovers via presence.List when omitted, `~hq` fallback)
     #[arg(long, value_name = "TARGET")]
     field: Option<night_core::ClubFieldTarget>,
 
     /// club-field QUIC address (env DARK_NIGHT_FIELD_ADDR, default `[::1]:7879`)
     #[arg(long, value_name = "SOCKET_ADDR")]
     field_addr: Option<SocketAddr>,
+
+    /// Optional Chronista Hub EdDSA join_token for authorized club-field servers (prefer env DARK_NIGHT_FIELD_TOKEN / CLUB_FIELD_JOIN_TOKEN)
+    #[arg(long, value_name = "JWT")]
+    field_token: Option<String>,
 
     /// Run without joining club-field (same as DARK_NIGHT_FIELD=0)
     #[arg(long)]
@@ -161,7 +165,8 @@ mod macos_window {
         BurstBridgeHandle, BurstUiNotification, spawn_floor_burst_bridge,
     };
     use dark_night::field_bridge::{
-        FieldBridgeHandle, FieldUiNotification, resolve_field_config, spawn_club_field_bridge_auto,
+        FieldBridgeHandle, FieldUiNotification, resolve_field_config_with_token,
+        spawn_club_field_bridge_from_config,
     };
     use dark_night::lnx_bridge::{BridgeUiNotification, LnxBridgeHandle, spawn_lnx_lpd8_bridge};
     use dark_night::prefs::{load_user_prefs_or_default, save_user_prefs};
@@ -940,10 +945,13 @@ mod macos_window {
             )
         };
 
-        let field_resolution =
-            resolve_field_config(cli.field.clone(), cli.field_addr, cli.no_field, &|key| {
-                std::env::var(key).ok()
-            });
+        let field_resolution = resolve_field_config_with_token(
+            cli.field.clone(),
+            cli.field_addr,
+            cli.field_token.clone(),
+            cli.no_field,
+            &|key| std::env::var(key).ok(),
+        );
         for warning in &field_resolution.warnings {
             eprintln!("[field] {warning}");
         }
@@ -951,9 +959,8 @@ mod macos_window {
         let field_target = field_config.target.canonical();
         let field_bridge = if field_config.enabled {
             let proxy_field = event_loop.create_proxy();
-            spawn_club_field_bridge_auto(
-                field_config.addr,
-                field_config.pinned_target.clone(),
+            spawn_club_field_bridge_from_config(
+                &field_config,
                 blueprint.clone(),
                 surface.clone(),
                 boot_instant,
@@ -1114,6 +1121,7 @@ fn main() -> Result<()> {
             cli.no_burst,
             &cli.field,
             cli.field_addr,
+            &cli.field_token,
             cli.no_field,
             &paths.patterns_dir,
             &cli.pattern,
