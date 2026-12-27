@@ -12,7 +12,8 @@ use club_field::protocol::FieldServer;
 use club_field::runtime::FieldHandle;
 use dark_night::field_bridge::{
     ClubFieldBridgeConfig, DEFAULT_FIELD_ADDR, FieldBridgeHandle, FieldUiNotification,
-    resolve_field_config, spawn_club_field_bridge, spawn_club_field_bridge_auto_with_retry,
+    resolve_field_config, resolve_field_config_with_token, spawn_club_field_bridge,
+    spawn_club_field_bridge_auto_with_retry, spawn_club_field_bridge_from_config_with_retry,
     spawn_club_field_bridge_with_retry,
 };
 use dark_night::{LiveKeyCommand, apply_live_key_command};
@@ -36,7 +37,7 @@ fn env_of(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Op
 }
 
 #[test]
-fn req_fld_001_config_defaults_to_auto_discover_with_studio_fallback_on_ipv6_loopback() {
+fn req_fld_001_config_defaults_to_auto_discover_with_hq_fallback_on_ipv6_loopback() {
     let r = resolve_field_config(None, None, false, &env_of(&[]));
     assert!(r.warnings.is_empty());
     assert!(r.config.is_auto_discover());
@@ -46,47 +47,88 @@ fn req_fld_001_config_defaults_to_auto_discover_with_studio_fallback_on_ipv6_loo
             enabled: true,
             addr: DEFAULT_FIELD_ADDR.parse().unwrap(),
             pinned_target: None,
-            target: ClubFieldTarget::default_studio(),
+            target: ClubFieldTarget::default_hq(),
+            join_token: None,
         }
     );
     assert_eq!(r.config.addr, "[::1]:7879".parse::<SocketAddr>().unwrap());
 }
 
 #[test]
-fn req_fld_001_config_prefers_cli_over_env_over_default() {
+fn req_fld_001_config_prefers_cli_over_env_over_default_and_redacts_token() {
     let env = env_of(&[
         ("DARK_NIGHT_FIELD_ADDR", "[::1]:9000"),
-        ("DARK_NIGHT_FIELD_TARGET", "@anycreative#anycreative-hq"),
+        ("DARK_NIGHT_FIELD_TARGET", "@anycreative~anycreative-hq"),
+        ("CLUB_FIELD_JOIN_TOKEN", "club-secret-jwt"),
     ]);
-    let from_env = resolve_field_config(None, None, false, &env);
+    let from_env = resolve_field_config_with_token(None, None, None, false, &env);
     assert_eq!(from_env.config.addr, "[::1]:9000".parse().unwrap());
     assert_eq!(
         from_env.config.target.canonical(),
-        "@anycreative#anycreative-hq"
+        "@anycreative~anycreative-hq"
+    );
+    assert_eq!(
+        from_env.config.join_token.as_deref(),
+        Some("club-secret-jwt")
+    );
+    assert!(
+        !format!("{:?}", from_env.config).contains("club-secret-jwt"),
+        "Debug must redact join_token"
     );
     assert!(from_env.warnings.is_empty());
 
-    let from_cli = resolve_field_config(
-        Some(ClubFieldTarget::parse("#live").unwrap()),
+    let env_dn = env_of(&[
+        ("DARK_NIGHT_FIELD_TOKEN", "dn-secret-jwt"),
+        ("CLUB_FIELD_JOIN_TOKEN", "club-secret-jwt"),
+    ]);
+    let from_dn_env = resolve_field_config_with_token(None, None, None, false, &env_dn);
+    assert_eq!(
+        from_dn_env.config.join_token.as_deref(),
+        Some("dn-secret-jwt")
+    );
+
+    let from_cli = resolve_field_config_with_token(
+        Some(ClubFieldTarget::parse("〜live").unwrap()),
         Some("127.0.0.1:7999".parse().unwrap()),
+        Some("cli-secret-jwt".to_string()),
         false,
-        &env,
+        &env_dn,
     );
     assert_eq!(from_cli.config.addr, "127.0.0.1:7999".parse().unwrap());
-    assert_eq!(from_cli.config.target.canonical(), "#live");
+    assert_eq!(from_cli.config.target.canonical(), "~live");
+    assert_eq!(
+        from_cli.config.join_token.as_deref(),
+        Some("cli-secret-jwt")
+    );
+    assert!(!format!("{:?}", from_cli.config).contains("cli-secret-jwt"));
     assert!(from_cli.config.enabled);
+
+    let empty_token = resolve_field_config_with_token(
+        None,
+        None,
+        Some("   ".to_string()),
+        false,
+        &env_of(&[("CLUB_FIELD_JOIN_TOKEN", "")]),
+    );
+    assert_eq!(empty_token.config.join_token, None);
 }
 
 #[test]
-fn req_fld_001_invalid_env_values_warn_and_fall_back_to_defaults() {
+fn req_fld_001_invalid_env_values_including_room_hash_warn_and_fall_back_to_defaults() {
     let env = env_of(&[
         ("DARK_NIGHT_FIELD_ADDR", "not-an-addr"),
-        ("DARK_NIGHT_FIELD_TARGET", "@local"),
+        ("DARK_NIGHT_FIELD_TARGET", "#hq"),
     ]);
     let r = resolve_field_config(None, None, false, &env);
     assert_eq!(r.config.addr, DEFAULT_FIELD_ADDR.parse().unwrap());
-    assert_eq!(r.config.target, ClubFieldTarget::default_studio());
+    assert!(r.config.is_auto_discover());
+    assert_eq!(r.config.target, ClubFieldTarget::default_hq());
     assert_eq!(r.warnings.len(), 2, "{:?}", r.warnings);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("Room")),
+        "{:?}",
+        r.warnings
+    );
 }
 
 #[test]
@@ -110,13 +152,11 @@ fn req_fld_001_no_field_flag_or_env_zero_disables() {
 
 #[test]
 fn req_fld_003_disabled_handle_spawns_nothing_and_samples_standby() {
-    let handle = FieldBridgeHandle::disabled(
-        ControlSurfaceState::new(),
-        ClubFieldTarget::default_studio(),
-    );
+    let handle =
+        FieldBridgeHandle::disabled(ControlSurfaceState::new(), ClubFieldTarget::default_hq());
     assert!(!handle.is_connected());
     assert!(!handle.has_musical_signal());
-    assert_eq!(handle.target_canonical(), "#studio");
+    assert_eq!(handle.target_canonical(), "~hq");
     handle.publish_surface(&ControlSurfaceState::new());
     let r = handle.sample_resonance(TimeUs(1_234));
     assert_eq!(r.playhead_time_us, TimeUs(1_234));
@@ -136,15 +176,13 @@ fn bunker() -> SpaceBlueprint {
     SpaceBlueprint::parse_kdl(&kdl).expect("parse bunker.kdl")
 }
 
-fn studio_key() -> FieldKey {
-    FieldKey::new("", "studio")
+fn hq_key() -> FieldKey {
+    FieldKey::new("", "hq")
 }
 
 async fn start_field(listen: &str) -> (FieldHandle, FieldServer) {
     let host = Arc::new(Host::new());
-    let field = host
-        .create(studio_key(), Place::Local, 1)
-        .expect("create #studio");
+    let field = host.create(hq_key(), Place::Local, 1).expect("create ~hq");
     let server = FieldServer::start(host, listen)
         .await
         .expect("start FieldServer");
@@ -155,7 +193,7 @@ async fn restart_field_on(addr: SocketAddr) -> (FieldHandle, FieldServer) {
     let start = Instant::now();
     loop {
         let host = Arc::new(Host::new());
-        let field = host.create(studio_key(), Place::Local, 1).unwrap();
+        let field = host.create(hq_key(), Place::Local, 1).unwrap();
         match FieldServer::start(host, &addr.to_string()).await {
             Ok(server) => return (field, server),
             Err(err) => {
@@ -236,11 +274,11 @@ async fn req_fld_003_ssot_four_stems_and_bidirectional_vision_sync_across_ladyla
         .await
         .unwrap();
 
-    // 模擬 Ladyland と模擬 Lnx Create が同じ #studio に入場
-    let ladyland = FieldSlave::join(addr, &studio_key())
+    // 模擬 Ladyland と模擬 Lnx Create が同じ ~hq に入場
+    let ladyland = FieldSlave::join(addr, &hq_key())
         .await
         .expect("mock Ladyland join");
-    let lnx = FieldSlave::join(addr, &studio_key())
+    let lnx = FieldSlave::join(addr, &hq_key())
         .await
         .expect("mock Lnx Create join");
 
@@ -251,7 +289,7 @@ async fn req_fld_003_ssot_four_stems_and_bidirectional_vision_sync_across_ladyla
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
     let bridge = spawn_club_field_bridge(
         addr,
-        ClubFieldTarget::default_studio(),
+        ClubFieldTarget::default_hq(),
         bp.clone(),
         surface.clone(),
         boot,
@@ -452,7 +490,7 @@ async fn req_fld_003_reconnects_quietly_when_fieldd_appears_later_and_after_rest
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
     let bridge = spawn_club_field_bridge_with_retry(
         addr,
-        ClubFieldTarget::default_studio(),
+        ClubFieldTarget::default_hq(),
         bunker(),
         ControlSurfaceState::new(),
         boot,
@@ -506,7 +544,7 @@ async fn req_fld_003_snapshot_partial_override_inherits_camera_without_reset_and
     let addr = server.local_addr();
     let bp = bunker();
 
-    let lnx = FieldSlave::join(addr, &studio_key())
+    let lnx = FieldSlave::join(addr, &hq_key())
         .await
         .expect("mock Lnx Create join");
     let cam_init = lnx
@@ -532,7 +570,7 @@ async fn req_fld_003_snapshot_partial_override_inherits_camera_without_reset_and
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
     let bridge = spawn_club_field_bridge(
         addr,
-        ClubFieldTarget::default_studio(),
+        ClubFieldTarget::default_hq(),
         bp.clone(),
         surface.clone(),
         boot,
@@ -588,7 +626,7 @@ async fn req_fld_003_snapshot_with_only_camera_does_not_reset_camera_while_seedi
     let addr = server.local_addr();
     let bp = bunker();
 
-    let lnx = FieldSlave::join(addr, &studio_key())
+    let lnx = FieldSlave::join(addr, &hq_key())
         .await
         .expect("mock Lnx Create join");
     let cam_init = lnx
@@ -602,7 +640,7 @@ async fn req_fld_003_snapshot_with_only_camera_does_not_reset_camera_while_seedi
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
     let bridge = spawn_club_field_bridge(
         addr,
-        ClubFieldTarget::default_studio(),
+        ClubFieldTarget::default_hq(),
         bp.clone(),
         surface.clone(),
         boot,
@@ -646,11 +684,11 @@ async fn req_fld_003_snapshot_with_only_camera_does_not_reset_camera_while_seedi
     server.shutdown().await;
 }
 
-/// `presence.List` を持つ新世代 `club-field` サーバ（`#hq` と `@anycreative#shared` を同時ホスト）で
-/// 明示ターゲット未指定 (`pinned_target = None`) のときに `#hq` を自動選択して Join・HUD 動的更新し、
-/// 旧 `FieldServer` (`List` 未対応 = `unknown_request`) では `#studio` にフォールバックすることを実 QUIC で検証する。
+/// `presence.List` を持つ本物の `club_field::protocol::FieldServer`（`~studio` と `@anycreative~shared` を同時ホスト）で
+/// 明示ターゲット未指定 (`pinned_target = None`) のときに手元 `~studio` を自動選択して Join・HUD 動的更新し、
+/// `List` 未対応の模擬旧サーバでは `~hq` にフォールバックすること、さらに `join_token` が `JoinRequest` で運ばれることを実 QUIC で検証する。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn req_fld_001_auto_discovers_hq_via_presence_list_and_falls_back_to_studio() {
+async fn req_fld_001_auto_discovers_local_tilde_field_falls_back_to_hq_and_forwards_join_token() {
     use club_field::protocol::{
         FEED, FIELD_KDL, JOIN, JoinReply, JoinRequest, NAMESPACE, PRESENCE, PROTOCOL_NAME, SET,
         SetReply,
@@ -662,57 +700,86 @@ async fn req_fld_001_auto_discovers_hq_via_presence_list_and_falls_back_to_studi
             self.0.next().await
         }
     }
-    let _ = (
-        FEED,
-        FIELD_KDL,
-        JOIN,
-        NAMESPACE,
-        PRESENCE,
-        PROTOCOL_NAME,
-        SET,
-    );
 
-    // 1. 旧 FieldServer (presence.List 未対応 -> unknown_request エラー応答): 同一セッションで #studio へフォールバック入場できること
-    let (_legacy_field, legacy_server) = start_field("[::1]:0").await;
-    let legacy_addr = legacy_server.local_addr();
+    // 1. 本物の FieldServer (`@anycreative~shared` と手元 `~studio` をホスト):
+    //    `pinned_target = None` で `~hq` ハードコードではなく `presence.List` から手元 `~studio` を自動検出すること
+    let real_host = Arc::new(Host::new());
+    let _shared = real_host
+        .create(FieldKey::new("anycreative", "shared"), Place::Local, 1)
+        .expect("create @anycreative~shared");
+    let _local_studio = real_host
+        .create(FieldKey::new("", "studio"), Place::Local, 1)
+        .expect("create ~studio");
+    let real_server = FieldServer::start(real_host, "[::1]:0")
+        .await
+        .expect("start real FieldServer");
+    let real_addr = real_server.local_addr();
     let bp = bunker();
-    let (legacy_tx, mut legacy_rx) = mpsc::unbounded_channel();
-    let legacy_bridge = spawn_club_field_bridge_auto_with_retry(
-        legacy_addr,
+
+    let (real_tx, mut real_rx) = mpsc::unbounded_channel();
+    let boot = Instant::now();
+    let real_bridge = spawn_club_field_bridge_auto_with_retry(
+        real_addr,
         None,
         bp.clone(),
         ControlSurfaceState::new(),
-        Instant::now(),
+        boot,
         move |ev| {
-            let _ = legacy_tx.send(ev);
+            let _ = real_tx.send(ev);
         },
         Duration::from_millis(80),
     );
     wait_for(
-        &mut legacy_rx,
+        &mut real_rx,
         FieldUiNotification::Connected,
         Duration::from_secs(5),
     )
     .await;
-    assert_eq!(legacy_bridge.target_canonical(), "#studio");
-    drop(legacy_bridge);
-    legacy_server.shutdown().await;
+    assert_eq!(real_bridge.target_canonical(), "~studio");
 
-    // 2. 新 club-field 互換サーバ (presence.List が [{"owner":"anycreative","name":"shared"},{"owner":"","name":"hq"}] を返す)
+    let ladyland_studio = FieldSlave::join(real_addr, &FieldKey::new("", "studio"))
+        .await
+        .expect("Ladyland joins ~studio");
+    ladyland_studio
+        .set(
+            SOUND_GUITAR_SLOT,
+            json!({"level": 0.75, "peak": 0.9, "muted": false, "voices": 3, "active": "StudioLead"}),
+        )
+        .await
+        .unwrap();
+    eventually(
+        Duration::from_secs(3),
+        || real_bridge.sample_resonance(now_us(boot)).energy_rms > 0.4,
+        "DarkNight receives sound.guitar from auto-discovered ~studio",
+    )
+    .await;
+    eventually(
+        Duration::from_secs(3),
+        || slot_json(&ladyland_studio, VISION_CAMERA_SLOT).is_some(),
+        "~studio has DarkNight vision.camera",
+    )
+    .await;
+
+    drop(real_bridge);
+    ladyland_studio.leave().await;
+    real_server.shutdown().await;
+
+    // 2. List 未対応サーバ (unknown_request) かつ join_token 検証サーバ:
+    //    List 失敗時に ~hq へフォールバックし、設定された join_token を JoinRequest に載せて入場できること
     let host = Arc::new(Host::new());
-    let _shared = host
-        .create(FieldKey::new("anycreative", "shared"), Place::Local, 1)
-        .expect("create @anycreative#shared");
     let _hq = host
         .create(FieldKey::new("", "hq"), Place::Local, 1)
-        .expect("create #hq");
+        .expect("create ~hq");
+    let observed_tokens = Arc::new(std::sync::Mutex::new(Vec::<Option<String>>::new()));
 
-    let server = unison::ProtocolServer::with_identity(PROTOCOL_NAME, "0.2.1", NAMESPACE);
+    let server = unison::ProtocolServer::with_identity(PROTOCOL_NAME, "0.2.0", NAMESPACE);
     server.enable_discovery(FIELD_KDL).await.unwrap();
     let host_for_srv = Arc::clone(&host);
+    let tokens_for_srv = Arc::clone(&observed_tokens);
     server
         .register_channel(PRESENCE, move |ctx, stream| {
             let host = Arc::clone(&host_for_srv);
+            let tokens = Arc::clone(&tokens_for_srv);
             async move {
                 let channel = Arc::new(unison::network::UnisonChannel::new(stream));
                 let mut joined_field: Option<(FieldHandle, tokio::task::JoinHandle<()>)> = None;
@@ -724,52 +791,51 @@ async fn req_fld_001_auto_discovers_hq_via_presence_list_and_falls_back_to_studi
                         Err(e) => return Err(e),
                     };
                     let res = match msg.method.as_str() {
-                        "List" => {
-                            channel
-                                .send_response(
-                                    msg.id,
-                                    &msg.method,
-                                    &json!({
-                                        "fields": [
-                                            { "owner": "anycreative", "name": "shared" },
-                                            { "owner": "", "name": "hq" }
-                                        ]
-                                    }),
-                                )
-                                .await
-                        }
                         JOIN => {
                             let req: JoinRequest =
                                 serde_json::from_value(msg.payload_as_value().unwrap()).unwrap();
-                            let key = FieldKey::new(req.owner, req.name);
-                            match host.find(&key) {
-                                Some(club_field::host::Hosted::Field(fh)) => {
-                                    let (snap, presence) = fh.join().await.unwrap();
-                                    let feed = ctx.open_server_stream(FEED).await.unwrap();
-                                    let fwd = unison::sync::spawn_feed(
-                                        TestVisit(presence),
-                                        feed,
-                                        Arc::clone(&channel),
-                                    );
-                                    joined_field = Some((fh, fwd));
-                                    channel
-                                        .send_response(
-                                            msg.id,
-                                            &msg.method,
-                                            &JoinReply::Joined(snap),
-                                        )
-                                        .await
-                                }
-                                _ => {
-                                    channel
-                                        .send_response(
-                                            msg.id,
-                                            &msg.method,
-                                            &JoinReply::Refused {
-                                                error: "no_such_field".into(),
-                                            },
-                                        )
-                                        .await
+                            tokens.lock().unwrap().push(req.join_token.clone());
+                            if req.join_token.as_deref() != Some("performer-jwt-token") {
+                                channel
+                                    .send_response(
+                                        msg.id,
+                                        &msg.method,
+                                        &JoinReply::Refused {
+                                            error: "unauthorized".into(),
+                                        },
+                                    )
+                                    .await
+                            } else {
+                                let key = FieldKey::new(req.owner, req.name);
+                                match host.find(&key) {
+                                    Some(club_field::host::Hosted::Field(fh)) => {
+                                        let (snap, presence) = fh.join().await.unwrap();
+                                        let feed = ctx.open_server_stream(FEED).await.unwrap();
+                                        let fwd = unison::sync::spawn_feed(
+                                            TestVisit(presence),
+                                            feed,
+                                            Arc::clone(&channel),
+                                        );
+                                        joined_field = Some((fh, fwd));
+                                        channel
+                                            .send_response(
+                                                msg.id,
+                                                &msg.method,
+                                                &JoinReply::Joined(snap),
+                                            )
+                                            .await
+                                    }
+                                    _ => {
+                                        channel
+                                            .send_response(
+                                                msg.id,
+                                                &msg.method,
+                                                &JoinReply::Refused {
+                                                    error: "no_such_field".into(),
+                                                },
+                                            )
+                                            .await
+                                    }
                                 }
                             }
                         }
@@ -814,55 +880,38 @@ async fn req_fld_001_auto_discovers_hq_via_presence_list_and_falls_back_to_studi
         })
         .await;
     let srv_handle = Arc::new(server).listener("[::1]:0").spawn().await.unwrap();
-    let list_addr = srv_handle.local_addr();
+    let auth_addr = srv_handle.local_addr();
 
-    let (hq_tx, mut hq_rx) = mpsc::unbounded_channel();
-    let boot = Instant::now();
-    let hq_bridge = spawn_club_field_bridge_auto_with_retry(
-        list_addr,
-        None,
-        bp.clone(),
+    let cfg = ClubFieldBridgeConfig {
+        enabled: true,
+        addr: auth_addr,
+        pinned_target: None,
+        target: ClubFieldTarget::default_hq(),
+        join_token: Some("performer-jwt-token".to_string()),
+    };
+    let (auth_tx, mut auth_rx) = mpsc::unbounded_channel();
+    let auth_bridge = spawn_club_field_bridge_from_config_with_retry(
+        &cfg,
+        bp,
         ControlSurfaceState::new(),
-        boot,
+        Instant::now(),
         move |ev| {
-            let _ = hq_tx.send(ev);
+            let _ = auth_tx.send(ev);
         },
         Duration::from_millis(80),
     );
     wait_for(
-        &mut hq_rx,
+        &mut auth_rx,
         FieldUiNotification::Connected,
         Duration::from_secs(5),
     )
     .await;
-    assert_eq!(hq_bridge.target_canonical(), "#hq");
+    assert_eq!(auth_bridge.target_canonical(), "~hq");
+    assert_eq!(
+        *observed_tokens.lock().unwrap(),
+        vec![Some("performer-jwt-token".to_string())]
+    );
 
-    // 同じ #hq に模擬 Ladyland が入って sound.guitar を Set すると自動追従中の DarkNight に届くこと
-    let ladyland_hq = FieldSlave::join(list_addr, &FieldKey::new("", "hq"))
-        .await
-        .expect("Ladyland joins #hq");
-    ladyland_hq
-        .set(
-            SOUND_GUITAR_SLOT,
-            json!({"level": 0.75, "peak": 0.9, "muted": false, "voices": 3, "active": "HQLead"}),
-        )
-        .await
-        .unwrap();
-    eventually(
-        Duration::from_secs(3),
-        || hq_bridge.sample_resonance(now_us(boot)).energy_rms > 0.4,
-        "DarkNight receives sound.guitar from auto-discovered #hq",
-    )
-    .await;
-    // 逆に DarkNight が初回 Set した vision.camera も #hq 側に置かれていること
-    eventually(
-        Duration::from_secs(3),
-        || slot_json(&ladyland_hq, VISION_CAMERA_SLOT).is_some(),
-        "#hq has DarkNight vision.camera",
-    )
-    .await;
-
-    drop(hq_bridge);
-    ladyland_hq.leave().await;
+    drop(auth_bridge);
     let _ = srv_handle.shutdown().await;
 }

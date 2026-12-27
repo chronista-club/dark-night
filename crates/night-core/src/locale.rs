@@ -146,14 +146,14 @@ pub fn format_localized_hud_title(locale: AppLocale, s: &HudSnapshot<'_>) -> Str
 /// `club-field` の接続状態（HUD 表示用）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FieldHudStatus<'a> {
-    /// 正規アドレス（`#studio` / `@anycreative#hq`）
+    /// 正規アドレス（`~hq` / `@anycreative~hq`）
     pub canonical: &'a str,
     /// Field 上に音楽信号（`sound.{guitar,bass,drums,kbd}` / `.pulse` / ライブ `.cue`）がある
     pub has_signal: bool,
 }
 
 /// [`format_localized_hud_title`] に `club-field` バッジを加えた版。`field` は接続中のときだけ `Some`。
-/// `FloorBurst:LIVE` が最優先。次に `Field:#studio`、空 Field で Demo 動作中は `Field:#studio+Demo:124BPM`。
+/// `FloorBurst:LIVE` が最優先。次に `Field:~hq`、空 Field で Demo 動作中は `Field:~hq+Demo:124BPM`。
 pub fn format_localized_hud_title_with_field(
     locale: AppLocale,
     s: &HudSnapshot<'_>,

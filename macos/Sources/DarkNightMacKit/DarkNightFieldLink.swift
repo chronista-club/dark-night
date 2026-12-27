@@ -1,6 +1,6 @@
 // Action: mem_1CiDbnCiW33pxJQW5eHnut
 // Spec: docs/spec/12-shin-main-window-and-stages.md (REQ-WIN-003)
-// club-field ([::1]:7879 / #studio) への ConnectedSlave 双方向 SSOT 同期リンク
+// club-field ([::1]:7879 / ~hq) への ConnectedSlave 双方向 SSOT 同期リンク
 // - 単一直列送出キュー + in-flight バリアで Slave.setBytes 起床レースと順序逆転を完全排除
 // - 33ms 連続ノブコアレスは未送出状態の tracker を進めず、操作停止後の末尾最終値を確実に送出
 
@@ -71,7 +71,12 @@ public final class DarkNightFieldLink: ObservableObject {
 
     public func switchTarget(_ newTarget: ClubFieldTarget) {
         guard config.pinnedTarget != newTarget || config.target != newTarget else { return }
-        config = ClubFieldConfig(enabled: true, address: config.address, target: newTarget)
+        config = ClubFieldConfig(
+            enabled: true,
+            address: config.address,
+            target: newTarget,
+            joinToken: config.joinToken
+        )
         loggedUnreachable = false
         Task { [weak self] in
             await self?.stop()
@@ -85,7 +90,8 @@ public final class DarkNightFieldLink: ObservableObject {
             enabled: true,
             address: config.address,
             pinnedTarget: nil,
-            fallbackTarget: config.target
+            fallbackTarget: config.target,
+            joinToken: config.joinToken
         )
         loggedUnreachable = false
         Task { [weak self] in
@@ -228,8 +234,8 @@ public final class DarkNightFieldLink: ObservableObject {
             }
             connection = conn
 
-            let (joinedTarget, info, joined) = try await Self.timeout(seconds: 5.0) { [pinned = config.pinnedTarget] in
-                try await ClubFieldProtocol.join(connection: conn, pinnedTarget: pinned)
+            let (joinedTarget, info, joined) = try await Self.timeout(seconds: 5.0) { [pinned = config.pinnedTarget, token = config.joinToken] in
+                try await ClubFieldProtocol.join(connection: conn, pinnedTarget: pinned, joinToken: token)
             }
             connectedSlave = joined
 
@@ -253,7 +259,8 @@ public final class DarkNightFieldLink: ObservableObject {
                     enabled: config.enabled,
                     address: config.address,
                     pinnedTarget: config.pinnedTarget,
-                    fallbackTarget: joinedTarget
+                    fallbackTarget: joinedTarget,
+                    joinToken: config.joinToken
                 )
             }
             activeSlave = slave

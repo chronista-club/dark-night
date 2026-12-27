@@ -1,4 +1,4 @@
-//! ローカル常駐 `club-field` (`#<name>` / `@<owner>#<name>`) 統一 SSOT 共鳴・双方向 Vision 計算層。
+//! ローカル常駐 `club-field` (`~<name>` / `@<owner>~<name>`) 統一 SSOT 共鳴・双方向 Vision 計算層。
 //!
 //! IO を一切持たない純粋計算層（`night-ffi` visionOS クロスコンパイル保護）。
 //! - Sound 購読: `sound.guitar` / `sound.bass` / `sound.drums` / `sound.kbd` + `.pulse` + `.cue`
@@ -30,20 +30,24 @@ pub const SOUND_KBD_SLOT: &str = "sound.kbd";
 pub const VISION_CAMERA_SLOT: &str = "vision.camera";
 pub const VISION_LIGHT_SLOT: &str = "vision.light";
 
-/// `presence.List`未対応の旧 `club-field` サーバ向けフォールバック Field 名（`#studio`）。
-pub const DEFAULT_FIELD_NAME: &str = "studio";
+/// `presence.List` 未対応・空リスト時のフォールバック Field 名（`~hq`）。
+pub const DEFAULT_FIELD_NAME: &str = "hq";
 /// `club-field` の `presence` チャネル上でホスト中 Field 一覧を問い合わせるメソッド名。
 pub const PRESENCE_LIST_METHOD: &str = "List";
 /// DarkNight 自身が `.cue` に載せる label（自分の echo を見分ける）。
 pub const DARK_NIGHT_CUE_LABEL: &str = "dark-night";
 
+/// 日本語入力のまま打たれた全角チルダ（`〜` U+301C、`～` U+FF5E）を `~` として読む。
+const FULLWIDTH_TILDES: [char; 2] = ['\u{301C}', '\u{FF5E}'];
+
 const MICROS_PER_MINUTE: f64 = 60_000_000.0;
 /// `story_beat` 由来の起点がこれ以上ずれたらシークとみなして再アンカーする。
 const PHASE_REANCHOR_TOLERANCE_US: i64 = 25_000;
 
-// ───────────────────────── 正規アドレス ─────────────────────────
+// ───────────────────────── 正規アドレス (~<name> / @<owner>~<name>) ─────────────────────────
 
-/// 入場先 Field の名札。`#<name>`（手元省略形、`owner = ""`）か `@<owner>#<name>`。
+/// 入場先 Field の名札。`~<name>`（手元省略形、`owner = ""`）か `@<owner>~<name>`。
+/// `#` は Chronista Hub の Room（`@<handle>#<slug>`）の記号であるため拒否する。
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ClubFieldTarget {
     pub owner: String,
@@ -56,15 +60,17 @@ pub enum FieldTargetError {
     Empty,
     #[error("Field アドレスに空白を含められない")]
     Whitespace,
-    #[error("Field アドレスには `#<name>` が必要")]
-    MissingHash,
-    #[error("Field アドレスの `#` は 1 つだけ")]
-    MultipleHash,
+    #[error("`#` は Room の記号。field は `~<name>` か `@<owner>~<name>` の形で")]
+    RoomHash,
+    #[error("Field アドレスには `~<name>` が必要")]
+    MissingTilde,
+    #[error("Field アドレスの `~` は 1 つだけ")]
+    MultipleTilde,
     #[error("Field 名が空")]
     EmptyName,
     #[error("Field 名に `@` を含められない")]
     AtInName,
-    #[error("持ち主は `@<owner>` の形で書く")]
+    #[error("持ち主は `@<owner>~<name>` の形で書く")]
     OwnerMissingAt,
     #[error("`@` の後の持ち主が空")]
     EmptyOwner,
@@ -73,8 +79,8 @@ pub enum FieldTargetError {
 }
 
 impl ClubFieldTarget {
-    /// 既定ターゲット `#studio`。
-    pub fn default_studio() -> Self {
+    /// 既定フォールバックターゲット `~hq`。
+    pub fn default_hq() -> Self {
         Self {
             owner: String::new(),
             name: DEFAULT_FIELD_NAME.to_string(),
@@ -88,10 +94,14 @@ impl ClubFieldTarget {
         if raw.chars().any(char::is_whitespace) {
             return Err(FieldTargetError::Whitespace);
         }
-        let (prefix, name) = match raw.matches('#').count() {
-            0 => return Err(FieldTargetError::MissingHash),
-            1 => raw.split_once('#').expect("exactly one '#'"),
-            _ => return Err(FieldTargetError::MultipleHash),
+        if raw.contains('#') {
+            return Err(FieldTargetError::RoomHash);
+        }
+        let normalized = raw.replace(FULLWIDTH_TILDES, "~");
+        let (prefix, name) = match normalized.matches('~').count() {
+            0 => return Err(FieldTargetError::MissingTilde),
+            1 => normalized.split_once('~').expect("exactly one '~'"),
+            _ => return Err(FieldTargetError::MultipleTilde),
         };
         if name.is_empty() {
             return Err(FieldTargetError::EmptyName);
@@ -119,19 +129,19 @@ impl ClubFieldTarget {
         })
     }
 
-    /// 正規表記（`#studio` / `@anycreative#hq`）。`parse` の逆写像。
+    /// 正規表記（`~hq` / `@anycreative~hq`）。`parse` の逆写像（常に半角 `~`）。
     pub fn canonical(&self) -> String {
         if self.owner.is_empty() {
-            format!("#{}", self.name)
+            format!("~{}", self.name)
         } else {
-            format!("@{}#{}", self.owner, self.name)
+            format!("@{}~{}", self.owner, self.name)
         }
     }
 }
 
 impl Default for ClubFieldTarget {
     fn default() -> Self {
-        Self::default_studio()
+        Self::default_hq()
     }
 }
 
@@ -164,18 +174,18 @@ struct PresenceListReply {
 impl ListedFieldEntry {
     pub fn to_target(&self) -> Option<ClubFieldTarget> {
         let canonical = if self.owner.is_empty() {
-            format!("#{}", self.name)
+            format!("~{}", self.name)
         } else {
-            format!("@{}#{}", self.owner, self.name)
+            format!("@{}~{}", self.owner, self.name)
         };
         ClubFieldTarget::parse(&canonical).ok()
     }
 }
 
 /// `presence.List` の結果から自動接続先を選択する純粋関数。
-/// - 手元 Field（`owner == ""`、例 `#hq`）があれば最初の有効な手元 Field を最優先する。
-/// - 無ければ最初の有効な `fields[0]`（例 `@anycreative#hq`）を返す。
-/// - 有効な候補が 1 件も無ければ `None` を返す（呼び出し側で `#studio` へフォールバック）。
+/// - 手元 Field（`owner == ""`、例 `~hq`）があれば最初の有効な手元 Field を最優先する。
+/// - 無ければ最初の有効な `fields[0]`（例 `@anycreative~hq`）を返す。
+/// - 有効な候補が 1 件も無ければ `None` を返す（呼び出し側で `~hq` へフォールバック）。
 pub fn select_preferred_listed_field(entries: &[ListedFieldEntry]) -> Option<ClubFieldTarget> {
     let valid: Vec<ClubFieldTarget> = entries
         .iter()

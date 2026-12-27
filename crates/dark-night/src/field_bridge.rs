@@ -34,6 +34,8 @@ pub const DEFAULT_FIELD_ADDR: &str = "[::1]:7879";
 pub const ENV_FIELD: &str = "DARK_NIGHT_FIELD";
 pub const ENV_FIELD_ADDR: &str = "DARK_NIGHT_FIELD_ADDR";
 pub const ENV_FIELD_TARGET: &str = "DARK_NIGHT_FIELD_TARGET";
+pub const ENV_FIELD_TOKEN: &str = "DARK_NIGHT_FIELD_TOKEN";
+pub const ENV_CLUB_FIELD_JOIN_TOKEN: &str = "CLUB_FIELD_JOIN_TOKEN";
 
 const RECONNECT_RETRY_DELAY: Duration = Duration::from_secs(5);
 const PRESENCE_LIST_TIMEOUT: Duration = Duration::from_secs(2);
@@ -42,15 +44,29 @@ const SHUTDOWN_CLEANUP_TIMEOUT: Duration = Duration::from_millis(300);
 
 // ───────────────────────── 接続設定 ─────────────────────────
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ClubFieldBridgeConfig {
     pub enabled: bool,
     pub addr: SocketAddr,
     /// CLI `--field` または環境変数 `DARK_NIGHT_FIELD_TARGET` で明示固定されたターゲット。
-    /// `None` のときは `presence.List` から手元 Field（`#hq` 等）を自動選択し、`List` 未対応時のみ `target` (`#studio`) にフォールバックする。
+    /// `None` のときは `presence.List` から手元 Field（`~hq` 等）を自動選択し、`List` 未対応時のみ `target` (`~hq`) にフォールバックする。
     pub pinned_target: Option<ClubFieldTarget>,
-    /// 明示ターゲット、または自動検出前の初期フォールバック（`#studio`）。
+    /// 明示ターゲット、または自動検出前の初期フォールバック（`~hq`）。
     pub target: ClubFieldTarget,
+    /// Chronista Hub が署名した入場券（EdDSA JWT）。ログへの漏洩を防ぐため Debug ではマスクする。
+    pub join_token: Option<String>,
+}
+
+impl std::fmt::Debug for ClubFieldBridgeConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClubFieldBridgeConfig")
+            .field("enabled", &self.enabled)
+            .field("addr", &self.addr)
+            .field("pinned_target", &self.pinned_target)
+            .field("target", &self.target)
+            .field("join_token", &self.join_token.as_ref().map(|_| "…"))
+            .finish()
+    }
 }
 
 impl ClubFieldBridgeConfig {
@@ -79,10 +95,28 @@ fn env_disables(raw: &str) -> bool {
     )
 }
 
+fn normalize_optional_token(raw: Option<String>) -> Option<String> {
+    raw.and_then(|s| {
+        let trimmed = s.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    })
+}
+
 /// CLI ＞ 環境変数 ＞ 既定 の順で接続設定を解決する純粋関数。
 pub fn resolve_field_config(
     cli_target: Option<ClubFieldTarget>,
     cli_addr: Option<SocketAddr>,
+    cli_no_field: bool,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> FieldConfigResolution {
+    resolve_field_config_with_token(cli_target, cli_addr, None, cli_no_field, env)
+}
+
+/// `join_token`（`--field-token` ＞ `DARK_NIGHT_FIELD_TOKEN` ＞ `CLUB_FIELD_JOIN_TOKEN`）も含めて接続設定を解決する純粋関数。
+pub fn resolve_field_config_with_token(
+    cli_target: Option<ClubFieldTarget>,
+    cli_addr: Option<SocketAddr>,
+    cli_token: Option<String>,
     cli_no_field: bool,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> FieldConfigResolution {
@@ -106,7 +140,7 @@ pub fn resolve_field_config(
                 Ok(parsed) => Some(parsed),
                 Err(err) => {
                     warnings.push(format!(
-                        "{ENV_FIELD_TARGET}={raw:?} is not a field address ({err}); auto-discovering via presence.List (#studio fallback)"
+                        "{ENV_FIELD_TARGET}={raw:?} is not a field address ({err}); auto-discovering via presence.List (~hq fallback)"
                     ));
                     None
                 }
@@ -116,7 +150,11 @@ pub fn resolve_field_config(
     };
     let target = pinned_target
         .clone()
-        .unwrap_or_else(ClubFieldTarget::default_studio);
+        .unwrap_or_else(ClubFieldTarget::default_hq);
+
+    let join_token = normalize_optional_token(cli_token)
+        .or_else(|| normalize_optional_token(env(ENV_FIELD_TOKEN)))
+        .or_else(|| normalize_optional_token(env(ENV_CLUB_FIELD_JOIN_TOKEN)));
 
     FieldConfigResolution {
         config: ClubFieldBridgeConfig {
@@ -124,6 +162,7 @@ pub fn resolve_field_config(
             addr,
             pinned_target,
             target,
+            join_token,
         },
         warnings,
     }
@@ -175,12 +214,12 @@ impl FieldBridgeHandle {
             .is_some_and(|g| g.as_ref().is_some_and(|b| b.has_musical_signal()))
     }
 
-    /// 実際に `Join` 中（または設定中）の Field 正規名（例 `#hq`）。
+    /// 実際に `Join` 中（または設定中）の Field 正規名（例 `~hq`）。
     pub fn target_canonical(&self) -> String {
         self.active_target
             .lock()
             .map(|g| g.canonical())
-            .unwrap_or_else(|_| ClubFieldTarget::default_studio().canonical())
+            .unwrap_or_else(|_| ClubFieldTarget::default_hq().canonical())
     }
 
     pub fn publish_surface(&self, surface: &ControlSurfaceState) {
@@ -256,7 +295,7 @@ pub fn spawn_club_field_bridge_with_retry(
     )
 }
 
-/// `pinned_target == None` のとき `presence.List` から手元 Field（`#hq` 等）を自動選択して入場するブリッジを起動する。
+/// `pinned_target == None` のとき `presence.List` から手元 Field（`~hq` 等）を自動選択して入場するブリッジを起動する。
 pub fn spawn_club_field_bridge_auto(
     addr: SocketAddr,
     pinned_target: Option<ClubFieldTarget>,
@@ -276,6 +315,45 @@ pub fn spawn_club_field_bridge_auto(
     )
 }
 
+/// `ClubFieldBridgeConfig`（`join_token` 含む）からブリッジを起動する。
+pub fn spawn_club_field_bridge_from_config(
+    config: &ClubFieldBridgeConfig,
+    blueprint: SpaceBlueprint,
+    initial_surface: ControlSurfaceState,
+    boot_instant: Instant,
+    notify: impl Fn(FieldUiNotification) + Send + Sync + 'static,
+) -> FieldBridgeHandle {
+    spawn_club_field_bridge_from_config_with_retry(
+        config,
+        blueprint,
+        initial_surface,
+        boot_instant,
+        notify,
+        RECONNECT_RETRY_DELAY,
+    )
+}
+
+/// `ClubFieldBridgeConfig` と再試行間隔を指定して起動する。
+pub fn spawn_club_field_bridge_from_config_with_retry(
+    config: &ClubFieldBridgeConfig,
+    blueprint: SpaceBlueprint,
+    initial_surface: ControlSurfaceState,
+    boot_instant: Instant,
+    notify: impl Fn(FieldUiNotification) + Send + Sync + 'static,
+    retry_delay: Duration,
+) -> FieldBridgeHandle {
+    spawn_club_field_bridge_full(
+        config.addr,
+        config.pinned_target.clone(),
+        config.join_token.clone(),
+        blueprint,
+        initial_surface,
+        boot_instant,
+        notify,
+        retry_delay,
+    )
+}
+
 /// `presence.List` 自動検出（または明示ターゲット固定）と再試行間隔を指定して起動する。
 pub fn spawn_club_field_bridge_auto_with_retry(
     addr: SocketAddr,
@@ -286,9 +364,32 @@ pub fn spawn_club_field_bridge_auto_with_retry(
     notify: impl Fn(FieldUiNotification) + Send + Sync + 'static,
     retry_delay: Duration,
 ) -> FieldBridgeHandle {
+    spawn_club_field_bridge_full(
+        addr,
+        pinned_target,
+        None,
+        blueprint,
+        initial_surface,
+        boot_instant,
+        notify,
+        retry_delay,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_club_field_bridge_full(
+    addr: SocketAddr,
+    pinned_target: Option<ClubFieldTarget>,
+    join_token: Option<String>,
+    blueprint: SpaceBlueprint,
+    initial_surface: ControlSurfaceState,
+    boot_instant: Instant,
+    notify: impl Fn(FieldUiNotification) + Send + Sync + 'static,
+    retry_delay: Duration,
+) -> FieldBridgeHandle {
     let initial_target = pinned_target
         .clone()
-        .unwrap_or_else(ClubFieldTarget::default_studio);
+        .unwrap_or_else(ClubFieldTarget::default_hq);
     let active_target = Arc::new(Mutex::new(initial_target));
     let shared_buffer = Arc::new(Mutex::new(None));
     let connected = Arc::new(AtomicBool::new(false));
@@ -298,6 +399,7 @@ pub fn spawn_club_field_bridge_auto_with_retry(
     let session = FieldSession {
         addr,
         pinned_target,
+        join_token,
         active_target: Arc::clone(&active_target),
         blueprint,
         boot_instant,
@@ -340,6 +442,7 @@ struct WirePresenceListReply {
 async fn connect_and_join_field_slave(
     addr: SocketAddr,
     pinned_target: Option<&ClubFieldTarget>,
+    join_token: Option<&str>,
 ) -> Result<(ClubFieldTarget, ConnectedSlave), JoinError> {
     let client =
         ProtocolClient::insecure_localhost().map_err(|e| JoinError::Network(e.to_string()))?;
@@ -369,13 +472,14 @@ async fn connect_and_join_field_slave(
                     Ok(Ok(reply)) => select_preferred_listed_field(&reply.fields),
                     _ => None,
                 };
-                discovered.unwrap_or_else(ClubFieldTarget::default_studio)
+                discovered.unwrap_or_else(ClubFieldTarget::default_hq)
             }
         };
 
         let join_req = JoinRequest {
             owner: resolved.owner.clone(),
             name: resolved.name.clone(),
+            join_token: join_token.map(str::to_owned),
         };
         let reply: JoinReply = presence
             .request(JOIN, &join_req)
@@ -389,9 +493,9 @@ async fn connect_and_join_field_slave(
         let info = snapshot.info();
         let joined_target = {
             let candidate = if info.owner.is_empty() {
-                format!("#{}", info.name)
+                format!("~{}", info.name)
             } else {
-                format!("@{}#{}", info.owner, info.name)
+                format!("@{}~{}", info.owner, info.name)
             };
             ClubFieldTarget::parse(&candidate).unwrap_or(resolved)
         };
@@ -417,6 +521,7 @@ async fn connect_and_join_field_slave(
 struct FieldSession {
     addr: SocketAddr,
     pinned_target: Option<ClubFieldTarget>,
+    join_token: Option<String>,
     active_target: Arc<Mutex<ClubFieldTarget>>,
     blueprint: SpaceBlueprint,
     boot_instant: Instant,
@@ -458,7 +563,11 @@ impl FieldSession {
                 break;
             }
             let joined = tokio::select! {
-                j = connect_and_join_field_slave(self.addr, self.pinned_target.as_ref()) => j,
+                j = connect_and_join_field_slave(
+                    self.addr,
+                    self.pinned_target.as_ref(),
+                    self.join_token.as_deref(),
+                ) => j,
                 _ = shutdown_rx.changed() => break,
             };
             let (joined_target, mut slave) = match joined {

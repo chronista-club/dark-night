@@ -757,13 +757,16 @@ private struct RightInspectorPeekView: View {
                 .foregroundColor(theme.textSecondary)
             if !appState.shell.isPerformanceLocked {
                 HStack(spacing: 4) {
-                    TextField("#hq / @owner#name", text: $targetDraft)
+                    TextField("~hq / @owner~name", text: $targetDraft)
                         .textFieldStyle(.roundedBorder)
                         .font(DarkNightFont.deskCaption)
                     Button(language.text("Join", "切替", "Beitreten")) {
-                        if let parsed = ClubFieldTarget(targetDraft) {
+                        switch ClubFieldTarget.parse(targetDraft.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                        case .success(let parsed):
                             fieldLink.switchTarget(parsed)
                             targetDraft = ""
+                        case .failure(let err):
+                            fieldLink.onLog?("field: \(err.localizedGuidance(in: language))")
                         }
                     }
                     .font(DarkNightFont.deskCaption)
