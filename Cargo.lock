@@ -1336,6 +1336,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lnx-gear"
+version = "0.4.1"
+source = "git+https://github.com/chronista-club/lnx.git?rev=11735b32e6e196ca94d399e80b31cfae88a4eb0f#11735b32e6e196ca94d399e80b31cfae88a4eb0f"
+dependencies = [
+ "club-kdl",
+ "serde",
+ "serde_json",
+ "sha1",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lnx-protocol"
 version = "0.4.0"
 source = "git+https://github.com/chronista-club/lnx.git?tag=v0.4.0#1c6d5ce76a66f2b979af72a8e8fc0076a188a017"
@@ -1506,6 +1518,7 @@ name = "night-core"
 version = "0.1.0"
 dependencies = [
  "club-kdl",
+ "lnx-gear",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2645,6 +2658,17 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "sha1"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
+dependencies = [
+ "cfg-if",
+ "cpufeatures",
+ "digest",
 ]
 
 [[package]]

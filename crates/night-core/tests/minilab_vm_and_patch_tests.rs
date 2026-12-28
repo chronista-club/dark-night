@@ -623,3 +623,46 @@ fn pitch_bend_tension_swells_ice_blue_upward_ducks_warm_amber_downward_without_k
     ));
     assert!(!peer_surface.knobs[Lpd8Knob::CeilingIntensity as usize].overridden);
 }
+
+#[test]
+fn minilab_gear_vm_is_reexported_from_lnx_gear_ssot() {
+    // Action: mem_1CiU2EBX8fuNAidHsNn31x (Slice 3)
+    // クッション① (MiniLabVm / GearControlEvent / MiniLabLedColor / MiniLabEncoderMode / Rgb8) が
+    // ローカル重複実装ではなく lnx_gear の正本型そのものであることを TypeId で検証する。
+    use std::any::TypeId;
+
+    assert_eq!(
+        TypeId::of::<MiniLabVm>(),
+        TypeId::of::<lnx_gear::minilab::MiniLabVm>(),
+        "night_core::MiniLabVm must re-export lnx_gear::minilab::MiniLabVm"
+    );
+    assert_eq!(
+        TypeId::of::<GearControlEvent>(),
+        TypeId::of::<lnx_gear::minilab::GearControlEvent>(),
+        "night_core::GearControlEvent must re-export lnx_gear::minilab::GearControlEvent"
+    );
+    assert_eq!(
+        TypeId::of::<MiniLabLedColor>(),
+        TypeId::of::<lnx_gear::minilab::MiniLabLedColor>(),
+        "night_core::MiniLabLedColor must re-export lnx_gear::minilab::MiniLabLedColor"
+    );
+    assert_eq!(
+        TypeId::of::<night_core::MiniLabEncoderMode>(),
+        TypeId::of::<lnx_gear::minilab::MiniLabEncoderMode>(),
+        "night_core::MiniLabEncoderMode must re-export lnx_gear::minilab::MiniLabEncoderMode"
+    );
+    assert_eq!(
+        TypeId::of::<Rgb8>(),
+        TypeId::of::<lnx_gear::Rgb>(),
+        "night_core::Rgb8 must unify with lnx_gear::Rgb"
+    );
+    assert_eq!(
+        TypeId::of::<night_core::minilab_vm::Rgb8>(),
+        TypeId::of::<night_core::lpd8_midi::Rgb8>(),
+        "minilab_vm::Rgb8 and lpd8_midi::Rgb8 must be the exact same type"
+    );
+    assert_eq!(
+        night_core::encode_minilab_param_get_sysex(0x03, 0x30),
+        lnx_gear::minilab::encode_minilab_param_get_sysex(0x03, 0x30)
+    );
+}

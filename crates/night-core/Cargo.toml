@@ -8,6 +8,7 @@ description = "DarkNight 純粋データ・計算層（SpaceBlueprint KDL・LPD8
 
 [dependencies]
 club-kdl.workspace = true
+lnx-gear.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

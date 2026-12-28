@@ -1,12 +1,12 @@
 # 13. Arturia MiniLab mkII Gear VM と 2 段クッション設計
 
 > **Status**: Active（Status log 参照）
-> **Related**: spec 12, spec 13, `mem_1CiTQercLpu5Vex4Qt4WcC`, `mem_1CiTW5x8kkWUp2iakRwvLG`
-> **対象**: `crates/night-core/src/minilab_vm.rs`, `crates/night-core/src/control_patch.rs`, `crates/night-core/src/rig.rs`, `crates/night-ffi/src/lib.rs`, `crates/dark-night/src/lnx_bridge.rs`, `macos/Sources/DarkNightMacKit/DarkNightLnxLink.swift`, `macos/Sources/DarkNightMacKit/MiniLabConsoleModel.swift`, `macos/Sources/DarkNightMacKit/MiniLabConsoleView.swift`, `macos/Sources/DarkNightMac/main.swift`, `formal/quint/minilab_vm.qnt`, `formal/lean/MiniLabCore.lean`
+> **Related**: spec 12, spec 13, `mem_1CiTQercLpu5Vex4Qt4WcC`, `mem_1CiTW5x8kkWUp2iakRwvLG`, `mem_1CiTf3rTgYN4iLy6BPbxYm`, `mem_1CiU2EBX8fuNAidHsNn31x`, `chronista-club/lnx` PR #84 (`lnx/docs/design/10-minilab-gear-vm.md`)
+> **対象**: `Cargo.toml`, `crates/night-core/Cargo.toml`, `crates/night-core/src/minilab_vm.rs`, `crates/night-core/src/lpd8_midi.rs`, `crates/night-core/src/control_patch.rs`, `crates/night-core/src/rig.rs`, `crates/night-ffi/src/lib.rs`, `crates/dark-night/src/lnx_bridge.rs`, `macos/Sources/DarkNightMacKit/DarkNightLnxLink.swift`, `macos/Sources/DarkNightMacKit/MiniLabConsoleModel.swift`, `macos/Sources/DarkNightMacKit/MiniLabConsoleView.swift`, `macos/Sources/DarkNightMac/main.swift`
 
 ## Abstract
 
-spec 13 を実装するため、`night-core` 内に将来 `lnx-gear` へそのまま移設可能な I/O ゼロ純粋モジュール **`minilab_vm`（クッション①）** と、機種非依存の **`control_patch`（クッション②）** を設け、Rust CLI と macOS `DarkNight.app`（`CNightFFI` 経由）の双方から単一の検証済み Rust 実装を共有する。
+spec 13 を実装するため、`chronista-club/lnx` の I/O ゼロ純粋クレート **`lnx-gear`（`lnx_gear::minilab` = クッション①、Quint & Lean 4 形式検証済み）** を `night-core` から参照・re-export し、`dark-night` 固有の空間演奏結線である **`control_patch`（クッション②）** と組み合わせることで、Rust CLI・macOS `DarkNight.app`（`CNightFFI` 経由）・visionOS（`-Z build-std` 純粋境界）および他アプリのすべてから単一の正本 Gear VM 実装を共有する。
 
 ## Architecture
 
@@ -15,7 +15,7 @@ flowchart TD
     HW["Arturia MiniLab mkII / AKAI LPD8 mk2"]
     LNX["lnx-server (nativeMIDI=true / IoFence)"]
     BRIDGE["DarkNightLnxLink.swift & lnx_bridge.rs\n(Lnx/dark-night/<lease_token>/... only)"]
-    VM["クッション①: night_core::minilab_vm & lpd8_midi\n(I/O ゼロ純粋 Gear VM — Quint & Lean 4 検証)"]
+    VM["クッション①: lnx_gear::minilab (re-exported via night_core::minilab_vm) & lpd8_midi\n(I/O ゼロ純粋 Gear VM — lnx/formal/{lean,quint} 正本検証)"]
     PATCH["クッション②: night_core::control_patch\n(GearControlEvent -> SpacePatchOutcome)"]
     ENGINE["NightVisionEngine / BunkerLiveApp\n(ControlSurfaceState + PatternBank + club-field ~hq)"]
 
@@ -23,7 +23,7 @@ flowchart TD
     LNX <-->|"仮想ポート受信 + SendMidi SysEx"| BRIDGE
     BRIDGE <-->|"raw MIDI bytes / SysEx frames"| VM
     VM -->|"GearControlEvent"| PATCH
-    PATCH -->|"SpacePatchAction"| ENGINE
+    PATCH -->|"SpacePatchOutcome"| ENGINE
     ENGINE -->|"16-pad / 8-pad 論理 Rgb8"| VM
 ```
 
@@ -44,8 +44,10 @@ flowchart TD
 
 ## Data Model & Implementation
 
-1. **`night_core::minilab_vm`（クッション①）**:
-   - `MiniLabLedColor`（8 色 enum）と `quantize_rgb_to_minilab(rgb: Rgb8) -> MiniLabLedColor`（`peak < 24 -> Off`、それ以外は `ch * 5 >= peak * 3` の 3-bit 優勢判定で `DarkNight` の全意味色を 8 色へ無浮動小数点で写像 — `formal/lean/MiniLabCore.lean` と完全同一式）。
+1. **`lnx_gear::minilab`（`night_core::minilab_vm` re-export — クッション① SSOT）**:
+   - Slice 3（`mem_1CiU2EBX8fuNAidHsNn31x`、`chronista-club/lnx` PR #84 @ `11735b32e6e196ca94d399e80b31cfae88a4eb0f`）にて、実機検証済みの `MiniLabVm` 一式と形式証明（`lnx/formal/lean/MiniLabCore.lean` 空公理 17 定理、`lnx/formal/quint/minilab_vm.qnt` 6 比較モード）を `lnx-gear` へ昇格し、`night_core::minilab_vm` および `night_core::lpd8_midi::Rgb8`（`= lnx_gear::Rgb`）を単一正本型の re-export に統一した（`dark-night/formal/` の重複コピーは撤去）。
+   - `lnx-gear` は OS・ネットワーク・Tokio・CoreMIDI 依存を一切持たない（`club-kdl`, `serde`, `serde_json`, `sha1`, `thiserror` のみ）ため、`night-ffi` の `aarch64-apple-visionos` / `aarch64-apple-visionos-sim` `-Z build-std` クロスコンパイル境界を無傷で保つ。
+   - `MiniLabLedColor`（8 色 enum）と `quantize_rgb_to_minilab(rgb: Rgb8) -> MiniLabLedColor`（`peak < 24 -> Off`、それ以外は `ch * 5 >= peak * 3` の 3-bit 優勢判定で `DarkNight` の全意味色を 8 色へ無浮動小数点で写像 — `lnx/formal/lean/MiniLabCore.lean` と完全同一式）。
    - `MiniLabEncoderMode`（`Absolute`, `Relative1` [64基準], `Relative2` [2の補数], `Relative3` [16基準]）。
    - `MiniLabVm`:
      - リース接続時に Working Memory 読み取りバースト `build_working_memory_probe_sysex()` を返却し、受信ストリーム中の `02 00 <param> <ctrl> <val>` から各エンコーダ・パッドの最新 `mode` / `ch` / `cc_or_note` / `option` を自動学習する。
@@ -81,3 +83,4 @@ flowchart TD
 - 2026-12-28: Active（`mem_1CiTQercLpu5Vex4Qt4WcC`、実機 FW `2.1.1` Working Memory プローブ反映、Lean 4 空公理 17 定理・Quint 42 シナリオ/30 チェック・Santa Dual Review PASS）。
 - 2026-12-28: Slice 2（`mem_1CiTW5x8kkWUp2iakRwvLG`、案β 上部 112 灯空間俯瞰ストリップ ＋ `CUEdgeShell.downEdge` Arturia MiniLab mkII コンソールドック・25鍵折りたたみトグル）を統合。
 - 2026-12-28: 実機試奏フィードバック反映（`mem_1CiTf3rTgYN4iLy6BPbxYm`、`Pitch` ストリップを元のノブ値を汚さない光のテンション・ベンド［輝度スウェル×色温度シフト］へ刷新し、`Compose` 上部俯瞰ストリップ左側にオンデマンド 30fps 生 Metal EDR の 16:9 3D Field ライブ投影ペイン［配置A］を統合）。
+- 2026-12-28: Slice 3 `lnx-gear` 正本昇格と参照統合（`mem_1CiU2EBX8fuNAidHsNn31x`、`chronista-club/lnx` PR #84 `11735b32e6e196ca94d399e80b31cfae88a4eb0f` の `lnx-gear` クレートを `night-core` から参照して `minilab_vm.rs` と `Rgb8` を正本 re-export へ置換し、昇格完了した重複 `formal/` を撤去）。
