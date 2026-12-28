@@ -222,6 +222,8 @@ pub struct MiniLabVm {
     pad_cc_pressed: [bool; 16],
     /// `(channel, note)` ごとの発音中フラグ（16 ch × 128 notes）
     active_notes: [[bool; 128]; 16],
+    /// 非ゼロの `PitchBend` が実機から入力中のとき `true`（`Quiesce` / `reset_session` / `CMD_MEMORY_RECALL` 時に `0.0` 復帰を排出）
+    pitch_bend_active: bool,
     led_shadow: [Option<MiniLabLedColor>; 16],
     reprobe_needed: bool,
     sysex_buf: Vec<u8>,
@@ -280,6 +282,7 @@ impl MiniLabVm {
             pads,
             pad_cc_pressed: [false; 16],
             active_notes: [[false; 128]; 16],
+            pitch_bend_active: false,
             led_shadow: [None; 16],
             reprobe_needed: false,
             sysex_buf: Vec::with_capacity(32),
@@ -380,6 +383,9 @@ impl MiniLabVm {
                     });
                 }
             }
+        }
+        if std::mem::replace(&mut self.pitch_bend_active, false) {
+            out.push(GearControlEvent::PitchBend { bipolar: 0.0 });
         }
     }
 
@@ -679,9 +685,9 @@ impl MiniLabVm {
                     } else {
                         (raw14 - 8192) as f64 / 8192.0
                     };
-                    events.push(GearControlEvent::PitchBend {
-                        bipolar: bipolar.clamp(-1.0, 1.0),
-                    });
+                    let clamped = bipolar.clamp(-1.0, 1.0);
+                    self.pitch_bend_active = clamped.abs() > 1e-6;
+                    events.push(GearControlEvent::PitchBend { bipolar: clamped });
                     idx += 3;
                 }
                 0xA0 => {

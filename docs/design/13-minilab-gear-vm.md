@@ -59,12 +59,12 @@ flowchart TD
      - `EncoderPush { index: 0, pressed: true }` (Enc 1 Push): `ReleaseOverrides`、`EncoderPush { index: 8, pressed: true }` (Enc 9 Push): 次 Luau パターンへステップ (`SpacePatchOutcome::StepPattern(1)`)。
      - Bank 1 `PadPress(0..8)`: 従来共通の `Camera 1..4`, `Blackout`, `Flash`, `SendCue`, `ReleaseOverrides`。
      - Bank 2 `PadPress(8..16)`: 同梱 Luau パターン `0..8` をダイレクト選択（Bank 2 の LED `0x78..0x7F` は選択中パターン＝Green/Magenta、待機＝Blue で常時投影されるため、本体の `Pad 1-8/9-16` ボタンを押した瞬間に現在のパターン位置が見える）。
-     - `ModStrip`: `FloorReflection`（床面反射・霧深度）へ連続バインド、`PitchBend`: `CameraOrbit` 一時オフセット + 振り切り時 `Flash`、25 鍵 `KeyOn`: ベロシティとノート位置に応じた空間フラッシュ & アクセント変調。
+     - `ModStrip`: `FloorReflection`（床面反射・霧深度）へ連続バインド、`PitchBend`: `ControlSurfaceState::pitch_bend` (`-1.0..=1.0`) による **光のテンション・ベンド**（どのノブの `overridden` フラグも汚さない純粋な一時オフセット：上方向 `+` で天井・アクセント・セル HDR 出力の増光スウェル＋クールホワイト〜氷青への色温度シフト、下方向 `-` でダッキング減光＋ウォームアンバーへの色温度シフト、指を離すと `0.0` で基準光へ無傷復帰）、25 鍵 `KeyOn`: ベロシティとノート位置に応じた空間フラッシュ & アクセント変調。
 3. **FFI 共有と macOS アプリ終了クリーンアップ**:
    - `night-ffi` に MiniLab / LPD8 受信バイト投入・16 パッド LED SysEx 差分回収 API を追加し、Swift 側に MIDI デコード状態機械を二重実装しない。
    - `DarkNightAppDelegate`（`macos/Sources/DarkNightMac/main.swift`）の `applicationShouldTerminate(_:)` が `.terminateLater` を返し、`await appState.stopAndWait()`（350ms 上限タイムアウト付きで全 16 パッド消灯フレーム送出 + `await client.close()` + `await fieldLink.stop()`）の完了後に `reply(toApplicationShouldTerminate: true)` を返すことで、終了時の実機消灯と再起動直後の `already_connected` レース根絶を両立させる。
-4. **案β UI 統合（Slice 2: `ComposeSpatialOverviewBar` + `downEdge` `MiniLabStageDockView`）**:
-   - `night_core::rig::derive_ceiling_overview_srgb_112` が `BunkerGpuUniforms` と `BunkerRigGpuBuffer` から 14×8=112 セルのトーンマップ済み sRGB (`[u8; 336]`) を純粋導出し、`night_engine_fill_ceiling_overview_rgb` 経由で `Compose` 上部の俯瞰ストリップへ供給する（第 2 の Metal スワップチェーンを持たず静止時も軽量）。
+4. **案β＋配置A UI 統合（`ComposeSpatialOverviewBar` [3D Field ライブ投影 ＋ 112灯マトリクス] + `downEdge` `MiniLabStageDockView`）**:
+   - `ComposeSpatialOverviewBar` の左側に 16:9 の生 Metal EDR **3D Field ライブ投影ペイン**（`BunkerMetalView(appState:interactiveSculpt:preferredFPS:demandDriven:)`、`demandDriven: true` により `renderRevision` 変化または動的共鳴・減衰・Story/Demo 中のみ 30fps で描画し、完全静止時は FFI 呼び出しも GPU present も `@Published` 更新も 0 回に保つ）を並べ、中央に `night_core::rig::derive_ceiling_overview_srgb_112` の 14×8=112 セル sRGB マトリクス、右側にパターン・カメラ切替と 3D ペイン折りたたみトグルを配置する。
    - `night_engine_fill_minilab_telemetry` が実機からの最新 `pitch_bend`・`mod_wheel`・最終パッドバンク (`0` or `1`)・128-bit `active_notes_bitmap` を `MiniLabConsoleState` へ投影する。画面上の仮想操作（25鍵・`Pitch`・`Mod`）は実機の分割 SysEx 受信バッファやチャンネル設定と干渉しないよう物理 MIDI デコーダ（`MiniLabVm::decode_packet`）を通さず、専用 FFI 経由で正規化イベント層（クッション②: `apply_gear_event_to_surface`）へ直接合流させ、押鍵表示は実機 bitmap と仮想 bitmap の OR で合成する。
 
 ## やってはいけない
@@ -80,3 +80,4 @@ flowchart TD
 
 - 2026-12-28: Active（`mem_1CiTQercLpu5Vex4Qt4WcC`、実機 FW `2.1.1` Working Memory プローブ反映、Lean 4 空公理 17 定理・Quint 42 シナリオ/30 チェック・Santa Dual Review PASS）。
 - 2026-12-28: Slice 2（`mem_1CiTW5x8kkWUp2iakRwvLG`、案β 上部 112 灯空間俯瞰ストリップ ＋ `CUEdgeShell.downEdge` Arturia MiniLab mkII コンソールドック・25鍵折りたたみトグル）を統合。
+- 2026-12-28: 実機試奏フィードバック反映（`mem_1CiTf3rTgYN4iLy6BPbxYm`、`Pitch` ストリップを元のノブ値を汚さない光のテンション・ベンド［輝度スウェル×色温度シフト］へ刷新し、`Compose` 上部俯瞰ストリップ左側にオンデマンド 30fps 生 Metal EDR の 16:9 3D Field ライブ投影ペイン［配置A］を統合）。

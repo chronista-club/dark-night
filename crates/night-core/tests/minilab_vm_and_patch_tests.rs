@@ -2,11 +2,12 @@
 //! Action: `mem_1CiTQercLpu5Vex4Qt4WcC` (Spec: `docs/spec/13-minilab-gear-vm.md`)
 
 use night_core::{
-    CEILING_OVERVIEW_CELLS, CEILING_OVERVIEW_RGB_BYTES, ControlSurfaceState, GearControlEvent,
-    Lpd8InputEvent, Lpd8Knob, Lpd8Pad, MiniLabLedColor, MiniLabVm, ResonanceInput, Rgb8,
-    SceneRigState, SpaceBlueprint, SpacePatchOutcome, TimeUs, apply_gear_event_to_surface,
-    apply_lpd8_event_to_surface, derive_ceiling_overview_srgb_112, derive_minilab_pad_colors,
-    encode_minilab_pad_led_sysex, pad_control_id, quantize_rgb_to_minilab,
+    CEILING_OVERVIEW_CELLS, CEILING_OVERVIEW_RGB_BYTES, ControlSurfaceState, FieldVisionPlanner,
+    GearControlEvent, Lpd8InputEvent, Lpd8Knob, Lpd8Pad, MiniLabLedColor, MiniLabVm,
+    ResonanceInput, Rgb8, SceneRigState, SpaceBlueprint, SpacePatchOutcome, TimeUs,
+    VISION_LIGHT_SLOT, apply_gear_event_to_surface, apply_lpd8_event_to_surface,
+    apply_vision_directive, derive_ceiling_overview_srgb_112, derive_minilab_pad_colors,
+    encode_minilab_pad_led_sysex, pad_control_id, parse_vision_directive, quantize_rgb_to_minilab,
 };
 
 #[test]
@@ -269,29 +270,35 @@ fn led_shadow_diff_memory_recall_resync_and_quiesce_cleanup() {
     assert_eq!(diff[0][9], 0x71);
     assert_eq!(diff[0][10], MiniLabLedColor::Red.to_sysex_byte());
 
-    // Hold a keyboard note, then simulate onboard Shift+Pad Memory Recall SysEx (cmd 0x05)
-    let _ = vm.decode_packet(&[0x90, 60, 100]);
+    // Hold a keyboard note + non-zero PitchBend, then simulate onboard Shift+Pad Memory Recall SysEx (cmd 0x05)
+    let _ = vm.decode_packet(&[0x90, 60, 100, 0xE0, 0x7F, 0x7F]);
     let recall_events = vm.decode_packet(&[0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x05, 0x02, 0xF7]);
     assert_eq!(
         recall_events,
-        vec![GearControlEvent::KeyOff {
-            channel: 0,
-            note: 60
-        }]
+        vec![
+            GearControlEvent::KeyOff {
+                channel: 0,
+                note: 60
+            },
+            GearControlEvent::PitchBend { bipolar: 0.0 },
+        ]
     );
     assert!(vm.take_reprobe_needed());
     // Shadow was invalidated, so next sync re-projects all 16 pad LEDs
     assert_eq!(vm.sync_pad_leds(&desired).len(), 16);
 
-    // Hold another note and trigger Quiesce -> drains held note AND returns 16 Off LED frames
-    let _ = vm.decode_packet(&[0x90, 64, 90]);
+    // Hold another note + downward PitchBend and trigger Quiesce -> drains held note + PitchBend(0.0) AND returns 16 Off LED frames
+    let _ = vm.decode_packet(&[0x90, 64, 90, 0xE0, 0x00, 0x00]);
     let (quiesce_events, off_frames) = vm.quiesce();
     assert_eq!(
         quiesce_events,
-        vec![GearControlEvent::KeyOff {
-            channel: 0,
-            note: 64
-        }]
+        vec![
+            GearControlEvent::KeyOff {
+                channel: 0,
+                note: 64
+            },
+            GearControlEvent::PitchBend { bipolar: 0.0 },
+        ]
     );
     assert_eq!(off_frames.len(), 16);
     assert!(off_frames.iter().all(|f| f[10] == 0x00));
@@ -492,4 +499,127 @@ fn req_mlab_004_derives_112_panel_ceiling_overview_srgb_and_honors_blackout_and_
     surface.blackout = true;
     let black = derive_ceiling_overview_srgb_112(&bp, &surface, &rig, &res);
     assert!(black.iter().all(|&b| b == 0));
+}
+
+#[test]
+fn pitch_bend_tension_swells_ice_blue_upward_ducks_warm_amber_downward_without_knob_override() {
+    let kdl = include_str!("../../../clubs/bunker.kdl");
+    let bp = SpaceBlueprint::parse_kdl(kdl).expect("bunker.kdl must parse");
+    let mut surface = ControlSurfaceState::new();
+    let res = ResonanceInput::default();
+    let t0 = TimeUs(1_000_000);
+
+    let rig_neutral = SceneRigState::from_baseline(&bp, &surface, &res);
+    let srgb_neutral = derive_ceiling_overview_srgb_112(&bp, &surface, &rig_neutral, &res);
+    let sum_neutral: u64 = srgb_neutral.iter().map(|&b| u64::from(b)).sum();
+
+    // 1. Upward bend (+1.0): zero knob overrides, zero flash trigger, brighter HDR swell + cool ice-blue shift
+    let out_up = apply_gear_event_to_surface(
+        &mut surface,
+        GearControlEvent::PitchBend { bipolar: 1.0 },
+        t0,
+    );
+    assert_eq!(out_up, SpacePatchOutcome::SurfaceChanged);
+    assert!(
+        surface.knobs.iter().all(|k| !k.overridden),
+        "Pitch bend must never pollute manual knob override flags"
+    );
+    assert_eq!(
+        surface.last_flash_at, None,
+        "Pitch bend must not fire discrete strobe flash at strip ends"
+    );
+    let rig_up = SceneRigState::from_baseline(&bp, &surface, &res);
+    let srgb_up = derive_ceiling_overview_srgb_112(&bp, &surface, &rig_up, &res);
+    let sum_up: u64 = srgb_up.iter().map(|&b| u64::from(b)).sum();
+    assert!(
+        sum_up > sum_neutral,
+        "upward pitch bend ({sum_up}) must swell brighter than neutral ({sum_neutral})"
+    );
+    let r_up: u64 = srgb_up.iter().step_by(3).map(|&b| u64::from(b)).sum();
+    let b_up: u64 = srgb_up
+        .iter()
+        .skip(2)
+        .step_by(3)
+        .map(|&b| u64::from(b))
+        .sum();
+    assert!(
+        b_up > r_up,
+        "upward pitch bend must shift toward cool ice-blue (b={b_up}, r={r_up})"
+    );
+
+    // 2. Downward bend (-1.0): atmospheric ducking (dimmer than neutral, > 0) + warm amber shift (r > b)
+    let _ = apply_gear_event_to_surface(
+        &mut surface,
+        GearControlEvent::PitchBend { bipolar: -1.0 },
+        t0,
+    );
+    let rig_down = SceneRigState::from_baseline(&bp, &surface, &res);
+    let srgb_down = derive_ceiling_overview_srgb_112(&bp, &surface, &rig_down, &res);
+    let sum_down: u64 = srgb_down.iter().map(|&b| u64::from(b)).sum();
+    assert!(
+        sum_down > 0 && sum_down < sum_neutral,
+        "downward pitch bend ({sum_down}) must duck below neutral ({sum_neutral}) without full blackout"
+    );
+    let r_down: u64 = srgb_down.iter().step_by(3).map(|&b| u64::from(b)).sum();
+    let b_down: u64 = srgb_down
+        .iter()
+        .skip(2)
+        .step_by(3)
+        .map(|&b| u64::from(b))
+        .sum();
+    assert!(
+        r_down > b_down,
+        "downward pitch bend must shift toward warm amber (r={r_down}, b={b_down})"
+    );
+
+    // 3. Spring return (0.0): restores exact byte-for-byte baseline without touching knob settings
+    let _ = apply_gear_event_to_surface(
+        &mut surface,
+        GearControlEvent::PitchBend { bipolar: 0.0 },
+        t0,
+    );
+    let rig_back = SceneRigState::from_baseline(&bp, &surface, &res);
+    let srgb_back = derive_ceiling_overview_srgb_112(&bp, &surface, &rig_back, &res);
+    assert_eq!(srgb_back, srgb_neutral);
+    assert!(surface.knobs.iter().all(|k| !k.overridden));
+
+    // 4. club-field vision.light round-trip: Pitch bend alone emits released=false so a peer actually applies bent ceiling,
+    // and releasing Pitch back to 0.0 emits released=true so the peer releases back to baseline!
+    let mut planner = FieldVisionPlanner::new();
+    let _ = planner.diff(&bp, &surface); // seed baseline
+    surface.set_pitch_bend(1.0);
+    let items_up = planner.diff(&bp, &surface);
+    let light_up = items_up
+        .iter()
+        .find(|i| i.slot == VISION_LIGHT_SLOT)
+        .expect("pitch bend must emit vision.light");
+    assert_eq!(light_up.value["released"], serde_json::json!(false));
+    let mut peer_surface = ControlSurfaceState::new();
+    let dir_up = parse_vision_directive(
+        VISION_LIGHT_SLOT,
+        &serde_json::to_vec(&light_up.value).unwrap(),
+    )
+    .expect("valid directive");
+    assert!(apply_vision_directive(&mut peer_surface, &bp, &dir_up, t0));
+    assert!(peer_surface.knobs[Lpd8Knob::CeilingIntensity as usize].overridden);
+
+    surface.set_pitch_bend(0.0);
+    let items_release = planner.diff(&bp, &surface);
+    let light_rel = items_release
+        .iter()
+        .find(|i| i.slot == VISION_LIGHT_SLOT)
+        .expect("pitch release must emit vision.light");
+    assert_eq!(light_rel.value["released"], serde_json::json!(true));
+    let dir_rel = parse_vision_directive(
+        VISION_LIGHT_SLOT,
+        &serde_json::to_vec(&light_rel.value).unwrap(),
+    )
+    .expect("valid release directive");
+    assert!(apply_vision_directive(
+        &mut peer_surface,
+        &bp,
+        &dir_rel,
+        TimeUs(2_000_000)
+    ));
+    assert!(!peer_surface.knobs[Lpd8Knob::CeilingIntensity as usize].overridden);
 }

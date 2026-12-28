@@ -4,7 +4,10 @@
 use crate::blueprint::SpaceBlueprint;
 use crate::eval::{ResonanceInput, TimeUs, knob_unit, resolve_channel_value};
 use crate::lpd8_midi::{Rgb8, derive_logical_pad_colors};
-use crate::surface::{ControlSurfaceState, DEFAULT_KNOB_VALUES, Lpd8Knob};
+use crate::surface::{
+    ControlSurfaceState, DEFAULT_KNOB_VALUES, Lpd8Knob, pitch_tension_color_bias,
+    pitch_tension_scale,
+};
 use crate::uniforms::{BunkerGpuUniforms, derive_bunker_uniforms, kelvin_to_linear_tint};
 
 pub const MAX_GRID_CELLS: usize = 168;
@@ -270,6 +273,23 @@ impl SceneRigState {
             u.tint_and_dimmer[2] = tint[2];
         }
 
+        // Pitch タッチストリップ (案1: 光のテンション・ベンド — 元のノブ設定値を汚さない一時スウェル/ダッキング & 色温度シフト)
+        let tension_scale = pitch_tension_scale(surface.pitch_bend) as f32;
+        let tension_lift = if surface.pitch_bend.is_finite() && surface.pitch_bend > 0.0 {
+            (surface.pitch_bend.clamp(0.0, 1.0) as f32) * 0.55 * master_dimmer
+        } else {
+            0.0
+        };
+        let color_bias = pitch_tension_color_bias(surface.pitch_bend);
+        u.light_controls[0] = (u.light_controls[0] * tension_scale + tension_lift).clamp(0.0, 32.0);
+        u.light_controls[1] =
+            (u.light_controls[1] * tension_scale + tension_lift * 0.8).clamp(0.0, 32.0);
+        u.surface_controls[3] =
+            (u.surface_controls[3] * tension_scale + tension_lift * 0.4).clamp(0.0, 24.0);
+        u.tint_and_dimmer[0] = (u.tint_and_dimmer[0] * color_bias[0]).clamp(0.2, 2.0);
+        u.tint_and_dimmer[1] = (u.tint_and_dimmer[1] * color_bias[1]).clamp(0.2, 2.0);
+        u.tint_and_dimmer[2] = (u.tint_and_dimmer[2] * color_bias[2]).clamp(0.2, 2.0);
+
         let mut rig_buf = BunkerRigGpuBuffer::zeroed();
         let active_cells = (self.grid_rows * self.grid_cols).min(MAX_GRID_CELLS);
         let cell_mode = clean_f32(self.cell_mode_mix, 0.0, 0.0, 1.0);
@@ -279,9 +299,19 @@ impl SceneRigState {
             let base_w = clean_f32(src[3], 0.0, 0.0, 1.0);
             let apply_flash = i < active_cells && (base_w > 0.001 || cell_mode > 0.001);
             let add_flash = if apply_flash { flash_boost * 1.4 } else { 0.0 };
-            let r = (clean_f32(src[0], 0.0, 0.0, 32.0) + add_flash).min(32.0) * master_dimmer;
-            let g = (clean_f32(src[1], 0.0, 0.0, 32.0) + add_flash).min(32.0) * master_dimmer;
-            let b = (clean_f32(src[2], 0.0, 0.0, 32.0) + add_flash).min(32.0) * master_dimmer;
+            let add_lift = if apply_flash { tension_lift } else { 0.0 };
+            let r = ((clean_f32(src[0], 0.0, 0.0, 32.0) * tension_scale + add_flash).min(32.0)
+                * master_dimmer
+                + add_lift)
+                .min(32.0);
+            let g = ((clean_f32(src[1], 0.0, 0.0, 32.0) * tension_scale + add_flash).min(32.0)
+                * master_dimmer
+                + add_lift)
+                .min(32.0);
+            let b = ((clean_f32(src[2], 0.0, 0.0, 32.0) * tension_scale + add_flash).min(32.0)
+                * master_dimmer
+                + add_lift)
+                .min(32.0);
             let w = if apply_flash {
                 base_w.max(flash_w)
             } else {

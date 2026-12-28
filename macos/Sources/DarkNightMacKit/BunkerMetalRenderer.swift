@@ -93,18 +93,19 @@ public final class BunkerMetalRenderer {
         return tex
     }
 
+    @discardableResult
     public func renderToLayer(
         _ layer: CAMetalLayer,
         buffers: CameraGpuBuffers,
         bloomIntensity: Float = 0.48
-    ) {
+    ) -> Bool {
         let size = layer.drawableSize
         let w = max(Int(size.width), 1)
         let h = max(Int(size.height), 1)
         guard let drawable = layer.nextDrawable(),
               let hdr = ensureHdrTexture(width: w, height: h),
               let cmdBuf = queue.makeCommandBuffer()
-        else { return }
+        else { return false }
 
         encodeTwoPass(
             cmdBuf: cmdBuf,
@@ -119,6 +120,7 @@ public final class BunkerMetalRenderer {
         )
         cmdBuf.present(drawable)
         cmdBuf.commit()
+        return true
     }
 
     public func capturePNG(
@@ -332,25 +334,41 @@ public final class BunkerMetalRenderer {
     }
 }
 
-// MARK: - SwiftUI EDR Viewport (Play / Edit ステージ表示中のみ駆動)
+// MARK: - SwiftUI EDR Viewport (Play / Edit フル 60fps + Compose 上部 3D Field オンデマンド 30fps 投影)
 
 public struct BunkerMetalView: NSViewRepresentable {
     @ObservedObject public var appState: DarkNightAppState
     public var interactiveSculpt: Bool
+    public var preferredFPS: Double
+    public var demandDriven: Bool
 
-    public init(appState: DarkNightAppState, interactiveSculpt: Bool = true) {
+    public init(
+        appState: DarkNightAppState,
+        interactiveSculpt: Bool = true,
+        preferredFPS: Double = 60.0,
+        demandDriven: Bool = false
+    ) {
         self.appState = appState
         self.interactiveSculpt = interactiveSculpt
+        self.preferredFPS = preferredFPS
+        self.demandDriven = demandDriven
     }
 
     public func makeNSView(context: Context) -> BunkerMetalNSView {
-        let view = BunkerMetalNSView(appState: appState, interactiveSculpt: interactiveSculpt)
+        let view = BunkerMetalNSView(
+            appState: appState,
+            interactiveSculpt: interactiveSculpt,
+            preferredFPS: preferredFPS,
+            demandDriven: demandDriven
+        )
         view.startRenderTimer()
         return view
     }
 
     public func updateNSView(_ nsView: BunkerMetalNSView, context: Context) {
         nsView.interactiveSculpt = interactiveSculpt
+        nsView.demandDriven = demandDriven
+        nsView.drawIfDirty()
     }
 
     public static func dismantleNSView(_ nsView: BunkerMetalNSView, coordinator: ()) {
@@ -362,12 +380,23 @@ public struct BunkerMetalView: NSViewRepresentable {
 public final class BunkerMetalNSView: NSView {
     private weak var appState: DarkNightAppState?
     public var interactiveSculpt: Bool
+    public var preferredFPS: Double
+    public var demandDriven: Bool
     private let metalLayer = CAMetalLayer()
     private var timer: Timer?
+    private var lastRenderedRevision: UInt64 = 0
+    private var lastRenderedDrawableSize: CGSize = .zero
 
-    public init(appState: DarkNightAppState, interactiveSculpt: Bool) {
+    public init(
+        appState: DarkNightAppState,
+        interactiveSculpt: Bool,
+        preferredFPS: Double = 60.0,
+        demandDriven: Bool = false
+    ) {
         self.appState = appState
         self.interactiveSculpt = interactiveSculpt
+        self.preferredFPS = max(preferredFPS, 1.0)
+        self.demandDriven = demandDriven
         super.init(frame: .zero)
         wantsLayer = true
         layer = metalLayer
@@ -396,13 +425,15 @@ public final class BunkerMetalNSView: NSView {
             width: max(bounds.width * scale, 1),
             height: max(bounds.height * scale, 1)
         )
+        drawIfDirty()
     }
 
     public func startRenderTimer() {
         stopRenderTimer()
-        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+        let interval = 1.0 / max(preferredFPS, 1.0)
+        let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.drawFrame()
+                self?.drawFrame(allowSimulationStep: true)
             }
         }
         RunLoop.main.add(t, forMode: .common)
@@ -414,13 +445,45 @@ public final class BunkerMetalNSView: NSView {
         timer = nil
     }
 
-    private func drawFrame() {
+    /// `updateNSView` / `layout()` から呼ばれる同期再描画エントリ。
+    /// SwiftUI view update / AppKit layout パス中に `@Published` を書き換えないよう、`stepAndSampleBuffers` は決して呼ばず、
+    /// かつ動的アニメーション進行中 (`isComposeMotionActive() == true`) はサイズ変更時を除き 30Hz 単一タイマーにスケジューリングを一元化する。
+    public func drawIfDirty() {
+        guard demandDriven, let appState else { return }
+        let size = metalLayer.drawableSize
+        let sizeChanged = lastRenderedDrawableSize != size
+        let revChanged = lastRenderedRevision != appState.renderRevision
+        if sizeChanged || (!appState.isComposeMotionActive() && revChanged) {
+            drawFrame(allowSimulationStep: false)
+        }
+    }
+
+    private func drawFrame(allowSimulationStep: Bool) {
         guard let appState, let renderer = appState.metalRenderer else { return }
         let size = metalLayer.drawableSize
         guard size.width >= 2, size.height >= 2 else { return }
         let aspect = Float(size.width / max(size.height, 1))
-        if let buffers = appState.stepAndSampleBuffers(aspect: aspect) {
-            renderer.renderToLayer(metalLayer, buffers: buffers)
+
+        if demandDriven {
+            let motionActive = allowSimulationStep && appState.isComposeMotionActive()
+            let dirty = (lastRenderedRevision != appState.renderRevision) || (lastRenderedDrawableSize != size)
+            guard motionActive || dirty else { return }
+
+            let buffers = motionActive
+                ? appState.stepAndSampleBuffers(aspect: aspect)
+                : appState.engine.fillCameraBuffers(aspect: aspect)
+            if let buffers, renderer.renderToLayer(metalLayer, buffers: buffers) {
+                lastRenderedRevision = appState.renderRevision
+                lastRenderedDrawableSize = size
+            }
+            return
+        }
+
+        if let buffers = appState.stepAndSampleBuffers(aspect: aspect),
+           renderer.renderToLayer(metalLayer, buffers: buffers)
+        {
+            lastRenderedRevision = appState.renderRevision
+            lastRenderedDrawableSize = size
         }
     }
 
@@ -438,7 +501,7 @@ public final class BunkerMetalNSView: NSView {
     }
 
     public override func rightMouseDown(with event: NSEvent) {
-        guard interactiveSculpt, let appState else { return }
+        guard let appState else { return }
         appState.cycleNextCamera()
     }
 

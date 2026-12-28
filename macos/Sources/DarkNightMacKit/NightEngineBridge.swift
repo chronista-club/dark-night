@@ -229,7 +229,10 @@ public final class NightEngineBridge {
         let k3 = effectiveKnob(3)
         let k4 = effectiveKnob(4)
         let dimmer = isBlackout ? 0.0 : effectiveKnob(8)
-        let ceiling = (k1 * 4.5 + 0.25) * dimmer
+        let pb = miniLabTelemetry().pitchBendBipolar
+        let pitchActive = pb.isFinite && abs(pb) > 1e-4
+        let tension = MiniLabConsoleState.pitchTensionScale(pb)
+        let ceiling = (k1 * 4.5 + 0.25) * dimmer * tension
         let floor = k4 * dimmer
         return VisionOutboundState(
             cameraRig: activeCameraRig,
@@ -238,7 +241,7 @@ public final class NightEngineBridge {
             density: k2,
             accentMix: k3,
             blackout: isBlackout,
-            released: !hasLightingOverride
+            released: !hasLightingOverride && !pitchActive
         )
     }
 
@@ -291,6 +294,7 @@ public final class NightEngineBridge {
         public var patternChanged: Bool { (rawMask & (1 << 2)) != 0 }
         public var cameraSelected: Bool { (rawMask & (1 << 3)) != 0 }
         public var reprobeMiniLab: Bool { (rawMask & (1 << 4)) != 0 }
+        public var transientEnvelopeStarted: Bool { (rawMask & (1 << 5)) != 0 }
     }
 
     public func resetMiniLabSession() {

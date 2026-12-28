@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::blueprint::SpaceBlueprint;
 use crate::burst_resonance::{CUE_SLOT, OutboundFeedItem, PULSE_SLOT};
 use crate::eval::{ResonanceInput, TimeUs, knob_unit};
-use crate::surface::{ControlSurfaceState, Lpd8Knob, Lpd8Pad};
+use crate::surface::{ControlSurfaceState, Lpd8Knob, Lpd8Pad, pitch_tension_scale};
 
 /// Ladyland が Set する 4 パートステム slot。
 pub const SOUND_GUITAR_SLOT: &str = "sound.guitar";
@@ -836,14 +836,16 @@ impl FieldVisionPlanner {
             let ch = &surface.knobs[k as usize];
             ch.overridden || ch.story_value.is_some()
         };
+        let pitch_active = surface.pitch_bend.is_finite() && surface.pitch_bend.abs() > 1e-4;
         let light_overridden = surface.blackout
+            || pitch_active
             || has_active_mod(Lpd8Knob::CeilingIntensity)
             || has_active_mod(Lpd8Knob::GridDensity)
             || has_active_mod(Lpd8Knob::AccentMix)
             || has_active_mod(Lpd8Knob::FloorReflection);
         let released = !light_overridden;
 
-        let ceiling = (k1 * 4.5 + 0.25) * dimmer;
+        let ceiling = (k1 * 4.5 + 0.25) * dimmer * pitch_tension_scale(surface.pitch_bend);
         let floor = k4 * dimmer;
 
         let key = QuantizedVisionLight {

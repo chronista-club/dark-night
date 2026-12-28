@@ -36,6 +36,7 @@ public struct MiniLabConsoleState: Equatable, Sendable {
 
     public var dockExpanded: Bool
     public var keybedExpanded: Bool
+    public var fieldPreviewExpanded: Bool
     public var padBank2Active: Bool
     public var shiftHeld: Bool
     public var octaveOffset: Int
@@ -48,6 +49,7 @@ public struct MiniLabConsoleState: Equatable, Sendable {
     public init(
         dockExpanded: Bool = true,
         keybedExpanded: Bool = true,
+        fieldPreviewExpanded: Bool = true,
         padBank2Active: Bool = false,
         shiftHeld: Bool = false,
         octaveOffset: Int = 0,
@@ -58,6 +60,7 @@ public struct MiniLabConsoleState: Equatable, Sendable {
     ) {
         self.dockExpanded = dockExpanded
         self.keybedExpanded = keybedExpanded
+        self.fieldPreviewExpanded = fieldPreviewExpanded
         self.padBank2Active = padBank2Active
         self.shiftHeld = shiftHeld
         self.octaveOffset = min(max(octaveOffset, -2), 2)
@@ -89,8 +92,23 @@ public struct MiniLabConsoleState: Equatable, Sendable {
         keybedExpanded.toggle()
     }
 
+    public mutating func toggleFieldPreview() {
+        fieldPreviewExpanded.toggle()
+    }
+
     public mutating func toggleDock() {
         dockExpanded.toggle()
+    }
+
+    /// Rust `night_core::pitch_tension_scale` と同一の光量テンション倍率 (`-1.0 -> 0.14x`, `0.0 -> 1.0x`, `+1.0 -> 2.35x`)。
+    public static func pitchTensionScale(_ pitchBendBipolar: Double) -> Double {
+        guard pitchBendBipolar.isFinite else { return 1.0 }
+        let b = min(max(pitchBendBipolar, -1.0), 1.0)
+        if b >= 0.0 {
+            return 1.0 + 1.35 * b
+        } else {
+            return max(1.0 + 0.86 * b, 0.14)
+        }
     }
 
     public mutating func applyEngineTelemetry(_ telemetry: MiniLabTelemetrySnapshot) {

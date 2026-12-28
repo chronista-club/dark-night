@@ -44,7 +44,7 @@
 
 ### REQ-WIN-001: 静止起動と 5 動詞ステージ状態機械 (`StageShellState`)
 **Acceptance Criteria:**
-- [x] 初回および通常起動時の初期ステージは `Compose` であり、`isStoryPlaying == false` かつ `isDemoEnabled == false` の静止状態で起動する（3D 連続描画ループも `Compose` 表示中は走らない）。
+- [x] 初回および通常起動時の初期ステージは `Compose` であり、`isStoryPlaying == false` かつ `isDemoEnabled == false` の静止状態で起動する（`Compose` の 3D 投影ペインもオンデマンド駆動のため静止待機中は連続 GPU 描画を行わない）。
 - [x] 左 `CURail` の 5 動詞（`Compose / Play / Mix / Edit / Produce`）遷移はステージごとの空間姿勢（`leftPeekOpen`, `rightPeekOpen`, `rightTab`）を保持・復元し、現ステージ再押下で L-Peek を開閉トグル、別ステージ押下で移動先 L-Peek を開く（`Play` の既定は `isPerformanceLocked == true`, `rightPeekOpen == false`）。
 
 ### REQ-WIN-002: 構図 X `Compose` 直交 Node Flow レイアウトと 6pt 円弧ベンド配線

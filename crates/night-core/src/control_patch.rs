@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::TimeUs;
 use crate::lpd8_midi::{Lpd8InputEvent, Rgb8, derive_logical_pad_colors};
 use crate::minilab_vm::GearControlEvent;
-use crate::surface::{ControlSurfaceState, DEFAULT_KNOB_VALUES, Lpd8Knob, Lpd8Pad};
+use crate::surface::{ControlSurfaceState, Lpd8Knob, Lpd8Pad};
 
 const CORE_KNOBS: [Lpd8Knob; 8] = [
     Lpd8Knob::CeilingIntensity,
@@ -125,12 +125,7 @@ pub fn apply_gear_event_to_surface(
             SpacePatchOutcome::SurfaceChanged
         }
         GearControlEvent::PitchBend { bipolar } => {
-            let base_orbit = DEFAULT_KNOB_VALUES[Lpd8Knob::CameraOrbit as usize];
-            let bent_orbit = (base_orbit + bipolar * 0.50).clamp(0.0, 1.0);
-            surface.turn_knob(Lpd8Knob::CameraOrbit, bent_orbit);
-            if bipolar.abs() > 0.88 {
-                surface.hit_pad(Lpd8Pad::Flash, at);
-            }
+            surface.set_pitch_bend(bipolar);
             SpacePatchOutcome::SurfaceChanged
         }
         GearControlEvent::KeyOn { note, velocity, .. } => {

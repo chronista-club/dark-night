@@ -64,6 +64,9 @@ pub use story::{
     StoryClip, StoryCurve, StoryError, StoryEvent, StoryEventKind, StoryPlayer, StoryRecorder,
     StorySpec, StoryStepOutcome,
 };
-pub use surface::{ControlSurfaceState, KnobChannel, Lpd8Knob, Lpd8Pad};
+pub use surface::{
+    ControlSurfaceState, KnobChannel, Lpd8Knob, Lpd8Pad, pitch_tension_color_bias,
+    pitch_tension_scale,
+};
 pub use uniforms::{BunkerGpuUniforms, derive_bunker_uniforms};
 pub use vision_sync::{DNVP_PACKET_BYTES, DnvpPacket, EyeViewPose};
