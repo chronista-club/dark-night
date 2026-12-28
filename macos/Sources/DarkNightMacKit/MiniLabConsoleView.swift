@@ -21,15 +21,22 @@ public struct ComposeSpatialOverviewBar: View {
     }
 
     public var body: some View {
+        let previewOpen = appState.miniLabConsole.fieldPreviewExpanded
+
         HStack(spacing: CreoUITokens.spacingM) {
-            // Left: 14 × 8 = 112 Ceiling Rig Matrix (clickable -> selects Ceiling Grid node)
+            // 配置A 左: 16:9 生 Metal EDR 3D Field ライブ投影ペイン (オンデマンド + 動作中 30fps)
+            if previewOpen {
+                composeFieldPreviewMonitor
+            }
+
+            // 配置A 中: 14 × 8 = 112 Ceiling Rig Matrix (clickable -> selects Ceiling Grid node)
             Button {
                 appState.selectedComposeNode = .ceilingGrid
                 appState.shell.openInspector()
             } label: {
                 HStack(spacing: 10) {
                     ceilingMatrixCanvas
-                        .frame(width: 196, height: 62)
+                        .frame(width: previewOpen ? 204 : 196, height: previewOpen ? 92 : 62)
                         .background(
                             RoundedRectangle(cornerRadius: 6)
                                 .fill(Color(red: 0.03, green: 0.04, blue: 0.06))
@@ -68,73 +75,85 @@ public struct ComposeSpatialOverviewBar: View {
 
             Spacer(minLength: 8)
 
-            // Middle: Active Luau Pattern Switcher
-            HStack(spacing: 5) {
-                Button {
-                    appState.stepPattern(delta: -1)
-                } label: {
-                    CreoIcon(.chevronLeft, size: 11)
-                        .foregroundStyle(theme.textSecondary)
-                        .padding(4)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(language.text("Previous pattern", "前のパターン", "Vorheriges Muster"))
-
-                Button {
-                    appState.selectedComposeNode = .pattern
-                    appState.shell.openInspector()
-                } label: {
+            // 配置A 右: パターン切替 + カメラ 4 カット + 3D Field 投影ペイン開閉トグル
+            VStack(alignment: .trailing, spacing: previewOpen ? 7 : 0) {
+                HStack(spacing: 6) {
+                    // Active Luau Pattern Switcher
                     HStack(spacing: 5) {
-                        CreoIcon(.sparkles, size: 11)
-                            .foregroundStyle(theme.brandPrimary)
-                        Text(appState.activePatternTitle)
-                            .font(DarkNightFont.captionNumber)
-                            .foregroundColor(theme.textPrimary)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(theme.surfaceBgSubtle))
-                    .overlay(Capsule().strokeBorder(theme.surfaceBorder, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
+                        Button {
+                            appState.stepPattern(delta: -1)
+                        } label: {
+                            CreoIcon(.chevronLeft, size: 11)
+                                .foregroundStyle(theme.textSecondary)
+                                .padding(4)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(language.text("Previous pattern", "前のパターン", "Vorheriges Muster"))
 
-                Button {
-                    appState.stepPattern(delta: 1)
-                } label: {
-                    CreoIcon(.chevronRight, size: 11)
-                        .foregroundStyle(theme.textSecondary)
-                        .padding(4)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(language.text("Next pattern", "次のパターン", "Nächstes Muster"))
-            }
-
-            // Right: 4 Camera Rigs Quick Switcher
-            HStack(spacing: 4) {
-                ForEach(Array(NightEngineBridge.cameraRigs.enumerated()), id: \.offset) { idx, rig in
-                    let active = appState.activeCameraIndex == idx
-                    Button {
-                        appState.selectCameraIndex(idx)
-                    } label: {
-                        Text(rig)
-                            .font(DarkNightFont.chipBold)
-                            .foregroundColor(active ? theme.brandSecondary : theme.textSecondary)
+                        Button {
+                            appState.selectedComposeNode = .pattern
+                            appState.shell.openInspector()
+                        } label: {
+                            HStack(spacing: 5) {
+                                CreoIcon(.sparkles, size: 11)
+                                    .foregroundStyle(theme.brandPrimary)
+                                Text(appState.activePatternTitle)
+                                    .font(DarkNightFont.captionNumber)
+                                    .foregroundColor(theme.textPrimary)
+                                    .lineLimit(1)
+                            }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(
-                                Capsule().fill(active ? theme.brandPrimarySubtle : theme.surfaceBgSubtle)
+                            .background(Capsule().fill(theme.surfaceBgSubtle))
+                            .overlay(Capsule().strokeBorder(theme.surfaceBorder, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            appState.stepPattern(delta: 1)
+                        } label: {
+                            CreoIcon(.chevronRight, size: 11)
+                                .foregroundStyle(theme.textSecondary)
+                                .padding(4)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(language.text("Next pattern", "次のパターン", "Nächstes Muster"))
+                    }
+
+                    if !previewOpen {
+                        cameraRigPillsRow
+                    }
+
+                    // 3D Field 投影ペイン開閉トグル
+                    Button {
+                        appState.miniLabConsole.toggleFieldPreview()
+                    } label: {
+                        HStack(spacing: 4) {
+                            CreoIcon(.eye, size: 11)
+                                .foregroundStyle(previewOpen ? theme.brandPrimary : theme.textSecondary)
+                            Text(language.text("3D Field", "3D 投影", "3D-Feld"))
+                                .font(DarkNightFont.chipBold)
+                                .foregroundColor(previewOpen ? theme.brandPrimary : theme.textSecondary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule().fill(previewOpen ? theme.brandPrimarySubtle : theme.surfaceBgSubtle)
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                previewOpen ? theme.brandPrimary : theme.surfaceBorder,
+                                lineWidth: 1
                             )
-                            .overlay(
-                                Capsule().strokeBorder(
-                                    active ? theme.brandSecondary : theme.surfaceBorder,
-                                    lineWidth: 1
-                                )
-                            )
+                        )
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Camera \(rig)")
-                    .accessibilityAddTraits(active ? .isSelected : [])
+                    .accessibilityLabel(language.text("Toggle 3D Field preview pane", "3D Field投影ペイン表示切替", "3D-Feld-Vorschau umschalten"))
+                    .accessibilityAddTraits(previewOpen ? .isSelected : [])
+                }
+
+                if previewOpen {
+                    cameraRigPillsRow
                 }
             }
         }
@@ -154,6 +173,87 @@ public struct ComposeSpatialOverviewBar: View {
         }
     }
 
+    private var composeFieldPreviewMonitor: some View {
+        ZStack(alignment: .topLeading) {
+            BunkerMetalView(
+                appState: appState,
+                interactiveSculpt: false,
+                preferredFPS: 30.0,
+                demandDriven: true
+            )
+            .frame(width: 208, height: 117)
+            .clipShape(RoundedRectangle(cornerRadius: 7))
+
+            HStack(spacing: 4) {
+                HStack(spacing: 4) {
+                    CreoIcon(.eye, size: 10)
+                        .foregroundStyle(Color(red: 0.30, green: 0.84, blue: 1.0))
+                    Text("FIELD 3D · \(appState.activeCameraRig)")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.92))
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2.5)
+                .background(Capsule().fill(Color.black.opacity(0.58)))
+
+                Spacer(minLength: 4)
+
+                Button {
+                    appState.shell.selectStage(.play, openLeftPeek: false)
+                } label: {
+                    HStack(spacing: 3) {
+                        CreoIcon(.play, size: 8)
+                            .foregroundStyle(Color.white.opacity(0.88))
+                        Text("Play")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundColor(.white.opacity(0.88))
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(Color.black.opacity(0.58)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(language.text("Open full Play stage", "Playフルステージを開く", "Vollbild-Play-Bühne öffnen"))
+            }
+            .padding(5)
+            .frame(width: 208)
+        }
+        .frame(width: 208, height: 117)
+        .overlay(
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(theme.surfaceBorder, lineWidth: 1)
+        )
+    }
+
+    private var cameraRigPillsRow: some View {
+        HStack(spacing: 4) {
+            ForEach(Array(NightEngineBridge.cameraRigs.enumerated()), id: \.offset) { idx, rig in
+                let active = appState.activeCameraIndex == idx
+                Button {
+                    appState.selectCameraIndex(idx)
+                } label: {
+                    Text(rig)
+                        .font(DarkNightFont.chipBold)
+                        .foregroundColor(active ? theme.brandSecondary : theme.textSecondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule().fill(active ? theme.brandPrimarySubtle : theme.surfaceBgSubtle)
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                active ? theme.brandSecondary : theme.surfaceBorder,
+                                lineWidth: 1
+                            )
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Camera \(rig)")
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+    }
+
     private var overviewTelemetryText: String {
         if appState.isBlackout {
             return "BLACKOUT · 0.00 HDR"
@@ -162,6 +262,11 @@ public struct ComposeSpatialOverviewBar: View {
         let dens = Int((appState.knobValues[1] * 100.0).rounded())
         let floor = Int((appState.knobValues[3] * 100.0).rounded())
         let dim = Int((appState.knobValues[7] * 100.0).rounded())
+        let pb = appState.miniLabConsole.pitchBendBipolar
+        if abs(pb) > 0.02 {
+            let mult = MiniLabConsoleState.pitchTensionScale(pb)
+            return String(format: "Ceil %d%% · Floor %d%% · Tension ×%.2f", ceil, floor, mult)
+        }
         return "Ceil \(ceil)% · Dens \(dens)% · Floor \(floor)% · Dim \(dim)%"
     }
 
@@ -413,10 +518,10 @@ public struct MiniLabStageDockView: View {
             HStack(spacing: 10) {
                 MiniLabTouchStripView(
                     title: "Pitch",
-                    subtitle: "Warp",
-                    valueDescription: String(format: "%+.2f", console.pitchBendBipolar),
+                    subtitle: "Tension",
+                    valueDescription: String(format: "%+.2f (×%.2f)", console.pitchBendBipolar, MiniLabConsoleState.pitchTensionScale(console.pitchBendBipolar)),
                     normalizedTopToBottom: 0.5 - console.pitchBendBipolar * 0.5,
-                    accentColor: Color(red: 0.96, green: 0.62, blue: 0.05),
+                    accentColor: pitchStripAccentColor(console.pitchBendBipolar),
                     onChanged: { unitTopToBottom in
                         let bipolar = (0.5 - unitTopToBottom) * 2.0
                         virtualPitchOwned = abs(bipolar) > 0.001
@@ -608,6 +713,15 @@ public struct MiniLabStageDockView: View {
                 : Color(red: 0.14, green: 0.88, blue: 0.38)
         }
         return Color(red: 0.14, green: 0.28, blue: 0.52)
+    }
+
+    private func pitchStripAccentColor(_ bipolar: Double) -> Color {
+        if bipolar > 0.04 {
+            return Color(red: 0.32, green: 0.86, blue: 1.0) // Ice-blue swell
+        } else if bipolar < -0.04 {
+            return Color(red: 0.98, green: 0.44, blue: 0.10) // Deep warm amber duck
+        }
+        return Color(red: 0.96, green: 0.62, blue: 0.05)
     }
 }
 

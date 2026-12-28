@@ -261,6 +261,7 @@ impl NightVisionEngine {
                 self.was_remote_live = false;
                 self.last_remote_seq = None;
                 self.surface.clear_manual_overrides();
+                self.minilab_telemetry.pitch_bend = 0.0;
                 self.surface.blackout = false;
             }
             if self.story_player.is_playing() {
@@ -403,6 +404,7 @@ pub unsafe extern "C" fn night_engine_set_story_playing(
         eng.last_remote_seq = None;
         eng.was_remote_live = false;
         eng.surface.clear_manual_overrides();
+        eng.minilab_telemetry.pitch_bend = 0.0;
         eng.surface.blackout = false;
         eng.story_player.play(now_us);
     } else {
@@ -452,6 +454,7 @@ pub unsafe extern "C" fn night_engine_rewind_story(engine: *mut NightVisionEngin
         return;
     };
     eng.surface.clear_manual_overrides();
+    eng.minilab_telemetry.pitch_bend = 0.0;
     eng.surface.blackout = false;
     eng.story_player
         .rewind(sec_to_time_us(now_sec), &mut eng.surface);
@@ -973,6 +976,7 @@ pub const NIGHT_GEAR_OUTCOME_CUE_TRIGGERED: u32 = 1 << 1;
 pub const NIGHT_GEAR_OUTCOME_PATTERN_CHANGED: u32 = 1 << 2;
 pub const NIGHT_GEAR_OUTCOME_CAMERA_SELECTED: u32 = 1 << 3;
 pub const NIGHT_GEAR_OUTCOME_REPROBE_MINILAB: u32 = 1 << 4;
+pub const NIGHT_GEAR_OUTCOME_TRANSIENT_ENVELOPE: u32 = 1 << 5;
 
 unsafe fn pack_length_prefixed_frames<const N: usize>(
     frames: &[[u8; N]],
@@ -1004,14 +1008,10 @@ pub unsafe extern "C" fn night_engine_minilab_reset_session(engine: *mut NightVi
     let Some(eng) = (unsafe { engine.as_mut() }) else {
         return;
     };
-    let _ = eng.minilab_vm.reset_session();
-    if eng.minilab_telemetry.pitch_bend.abs() > 1e-6 {
-        let _ = apply_gear_event_to_surface(
-            &mut eng.surface,
-            GearControlEvent::PitchBend { bipolar: 0.0 },
-            TimeUs(0),
-        );
+    for ev in eng.minilab_vm.reset_session() {
+        let _ = apply_gear_event_to_surface(&mut eng.surface, ev, TimeUs(0));
     }
+    eng.surface.set_pitch_bend(0.0);
     eng.virtual_notes_bitmap = [0u8; 16];
     eng.minilab_telemetry.pitch_bend = 0.0;
     eng.minilab_telemetry.last_active_pad = -1;
@@ -1064,14 +1064,11 @@ pub unsafe extern "C" fn night_engine_minilab_quiesce(
     let Some(eng) = (unsafe { engine.as_mut() }) else {
         return 0;
     };
-    let (_events, off_frames) = eng.minilab_vm.quiesce();
-    if eng.minilab_telemetry.pitch_bend.abs() > 1e-6 {
-        let _ = apply_gear_event_to_surface(
-            &mut eng.surface,
-            GearControlEvent::PitchBend { bipolar: 0.0 },
-            TimeUs(0),
-        );
+    let (events, off_frames) = eng.minilab_vm.quiesce();
+    for ev in events {
+        let _ = apply_gear_event_to_surface(&mut eng.surface, ev, TimeUs(0));
     }
+    eng.surface.set_pitch_bend(0.0);
     eng.virtual_notes_bitmap = [0u8; 16];
     eng.minilab_telemetry.pitch_bend = 0.0;
     eng.minilab_telemetry.last_active_pad = -1;
@@ -1190,7 +1187,9 @@ fn apply_patch_outcome(
         SpacePatchOutcome::SurfaceChanged => NIGHT_GEAR_OUTCOME_SURFACE_CHANGED,
         SpacePatchOutcome::CueTriggered => {
             eng.last_cue = Some(("drop".to_string(), now_us));
-            NIGHT_GEAR_OUTCOME_SURFACE_CHANGED | NIGHT_GEAR_OUTCOME_CUE_TRIGGERED
+            NIGHT_GEAR_OUTCOME_SURFACE_CHANGED
+                | NIGHT_GEAR_OUTCOME_CUE_TRIGGERED
+                | NIGHT_GEAR_OUTCOME_TRANSIENT_ENVELOPE
         }
         SpacePatchOutcome::SelectPattern(idx) => {
             if idx < eng.pattern_bank.len() {
@@ -1246,12 +1245,25 @@ pub unsafe extern "C" fn night_engine_ingest_gear_midi(
                         if index <= 3 {
                             mask |= NIGHT_GEAR_OUTCOME_CAMERA_SELECTED;
                         }
+                        if matches!(index, 5..=7) {
+                            // Pad 6 (Flash), Pad 7 (SendCue), Pad 8 (ReleaseOverrides) have time-decay envelopes
+                            mask |= NIGHT_GEAR_OUTCOME_TRANSIENT_ENVELOPE;
+                        }
                         if index < 16 {
                             eng.minilab_telemetry.last_pad_bank = if index >= 8 { 1 } else { 0 };
                             eng.minilab_telemetry.last_active_pad = index as i8;
                             eng.minilab_telemetry.bank_event_seq =
                                 eng.minilab_telemetry.bank_event_seq.wrapping_add(1);
                         }
+                    }
+                    GearControlEvent::EncoderPush {
+                        index: 0,
+                        pressed: true,
+                    } => {
+                        mask |= NIGHT_GEAR_OUTCOME_TRANSIENT_ENVELOPE;
+                    }
+                    GearControlEvent::KeyOn { velocity, .. } if velocity > 0 => {
+                        mask |= NIGHT_GEAR_OUTCOME_TRANSIENT_ENVELOPE;
                     }
                     GearControlEvent::PadRelease { index } => {
                         if eng.minilab_telemetry.last_active_pad == (index as i8) {
@@ -1285,6 +1297,14 @@ pub unsafe extern "C" fn night_engine_ingest_gear_midi(
                 ) {
                     mask |= NIGHT_GEAR_OUTCOME_CAMERA_SELECTED;
                 }
+                if matches!(
+                    ev,
+                    Lpd8InputEvent::Pad(
+                        Lpd8Pad::Flash | Lpd8Pad::SendCue | Lpd8Pad::ReleaseOverrides
+                    )
+                ) {
+                    mask |= NIGHT_GEAR_OUTCOME_TRANSIENT_ENVELOPE;
+                }
                 let out = apply_lpd8_event_to_surface(&mut eng.surface, ev, now_us);
                 mask |= apply_patch_outcome(eng, out, now_us);
             }
@@ -1306,8 +1326,15 @@ pub unsafe extern "C" fn night_engine_fill_minilab_telemetry(
         return false;
     }
     let eng = unsafe { &*engine };
+    let mut snap = eng.minilab_telemetry;
+    // Pitch の実効値は常に単一の正本 (surface.pitch_bend) から導出し、Story リセットや Memory Recall との乖離を根絶する
+    snap.pitch_bend = if eng.surface.pitch_bend.is_finite() {
+        eng.surface.pitch_bend.clamp(-1.0, 1.0) as f32
+    } else {
+        0.0
+    };
     unsafe {
-        *out_telemetry = eng.minilab_telemetry;
+        *out_telemetry = snap;
     }
     true
 }

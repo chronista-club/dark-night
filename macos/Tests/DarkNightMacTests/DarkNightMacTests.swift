@@ -560,7 +560,12 @@ struct DarkNightMacTests {
         console.stepOctave(-2)
         #expect(console.baseMidiNote == 48)
 
-        // 25鍵折りたたみトグル & ドック最小化トグル
+        // 25鍵折りたたみトグル・3D Field 投影ペイン開閉トグル・ドック最小化トグル
+        #expect(console.fieldPreviewExpanded)
+        console.toggleFieldPreview()
+        #expect(!console.fieldPreviewExpanded)
+        console.toggleFieldPreview()
+        #expect(console.fieldPreviewExpanded)
         console.toggleKeybed()
         #expect(!console.keybedExpanded)
         console.toggleKeybed()
@@ -623,11 +628,51 @@ struct DarkNightMacTests {
         appState.releaseVirtualMiniLabKey(60)
         #expect(!appState.miniLabConsole.heldMidiNotes.contains(60))
 
-        // 2. Pitch ストリップ (バネ復帰 0.0) & Mod ストリップ (ラッチ保持 -> K4 Floor)
-        appState.setVirtualPitchBend(0.5)
-        #expect(abs(appState.miniLabConsole.pitchBendBipolar - 0.5) < 0.02)
+        // 2. Pitch ストリップ = 案1 光のテンション・ベンド (ノブ Override 非汚染・上=増光氷青・下=減光アンバー・バネ復帰 0.0) & Mod ストリップ (ラッチ保持 -> K4 Floor)
+        appState.releaseOverrides()
+        appState.selectPattern(nil) // Origin 5-color procedural rig で純粋な色温度シフトを計測
+        let neutralSum = appState.ceilingOverviewRGB.reduce(0) { $0 + Int($1) }
+        let neutralVision = appState.engine.outboundVisionState()
+        #expect(!appState.hasLightingOverride)
+        #expect(neutralVision.released)
+
+        let revBeforePitch = appState.renderRevision
+        appState.setVirtualPitchBend(1.0)
+        #expect(appState.renderRevision > revBeforePitch)
+        #expect(abs(appState.miniLabConsole.pitchBendBipolar - 1.0) < 0.02)
+        #expect(!appState.hasLightingOverride) // Pitch ベンドはどのノブの Override フラグも汚さない
+        let upSum = appState.ceilingOverviewRGB.reduce(0) { $0 + Int($1) }
+        let upR = stride(from: 0, to: appState.ceilingOverviewRGB.count, by: 3).reduce(0) { $0 + Int(appState.ceilingOverviewRGB[$1]) }
+        let upB = stride(from: 2, to: appState.ceilingOverviewRGB.count, by: 3).reduce(0) { $0 + Int(appState.ceilingOverviewRGB[$1]) }
+        #expect(upSum > neutralSum)
+        #expect(upB > upR)
+        let upVision = appState.engine.outboundVisionState()
+        #expect(upVision.ceiling > neutralVision.ceiling * 2.0)
+        #expect(!upVision.released) // 受信ピアが bent ceiling を適用できるようベンド中のみ released=false
+
+        appState.setVirtualPitchBend(-1.0)
+        let downSum = appState.ceilingOverviewRGB.reduce(0) { $0 + Int($1) }
+        let downR = stride(from: 0, to: appState.ceilingOverviewRGB.count, by: 3).reduce(0) { $0 + Int(appState.ceilingOverviewRGB[$1]) }
+        let downB = stride(from: 2, to: appState.ceilingOverviewRGB.count, by: 3).reduce(0) { $0 + Int(appState.ceilingOverviewRGB[$1]) }
+        #expect(downSum > 0 && downSum < neutralSum)
+        #expect(downR > downB)
+        let downVision = appState.engine.outboundVisionState()
+        #expect(downVision.ceiling < neutralVision.ceiling * 0.3)
+        #expect(!downVision.released)
+
         appState.setVirtualPitchBend(0.0)
         #expect(abs(appState.miniLabConsole.pitchBendBipolar) < 0.01)
+        let returnedVision = appState.engine.outboundVisionState()
+        #expect(abs(returnedVision.ceiling - neutralVision.ceiling) < 1e-4)
+        #expect(returnedVision.released) // 指を離すと released=true へ復帰
+
+        // Pitch ベンド保持中に Story 再生開始・頭出し (clear_manual_overrides) された場合も SSOT から 0.0 / released=true へ揃う
+        appState.setVirtualPitchBend(1.0)
+        #expect(appState.miniLabConsole.pitchBendBipolar > 0.95)
+        appState.rewindStory()
+        #expect(abs(appState.miniLabConsole.pitchBendBipolar) < 0.001)
+        #expect(appState.engine.outboundVisionState().released)
+        appState.selectPattern(0)
 
         appState.setVirtualModStrip(0.8)
         #expect(abs(appState.miniLabConsole.modStripUnit - 0.8) < 0.02)
@@ -687,18 +732,19 @@ struct DarkNightMacTests {
         let decayedAfterFlash = appState.ceilingOverviewRGB.reduce(0) { $0 + Int($1) }
         #expect(decayedAfterFlash < flashPeakSum)
 
-        // 6. 複数 ch 同音保持 (SF-03) と Quiesce / USB 抜去切断時のコンソール押鍵・Pitch・CameraOrbit クリア
+        // 6. 複数 ch 同音保持 (SF-03) と Quiesce / USB 抜去切断時のコンソール押鍵・Pitch テンション復帰
+        let ceilBeforeHold = appState.engine.outboundVisionState().ceiling
         appState.processGearMIDIPacket(
             gearKind: .minilab,
             bytes: [0x90, 60, 100, 0x91, 60, 100, 0x80, 60, 0, 0xE0, 0x7F, 0x7F]
         )
         #expect(appState.miniLabConsole.heldMidiNotes.contains(60))
         #expect(appState.miniLabConsole.pitchBendBipolar > 0.95)
-        #expect(abs(appState.knobValues[5] - 0.75) < 0.02) // Pitch +1.0 warped K6 CameraOrbit (0.25 + 0.50 = 0.75)
+        #expect(appState.engine.outboundVisionState().ceiling > ceilBeforeHold * 2.0)
         _ = appState.lnxLink.onBuildQuiesceFrames?(DarkNightLnxLink.minilabGearID)
         #expect(appState.miniLabConsole.heldMidiNotes.isEmpty)
         #expect(abs(appState.miniLabConsole.pitchBendBipolar) < 0.001)
-        #expect(abs(appState.knobValues[5] - 0.25) < 0.01) // K6 CameraOrbit springs back to default 0.25
+        #expect(abs(appState.engine.outboundVisionState().ceiling - ceilBeforeHold) < 1e-4)
 
         appState.pressVirtualMiniLabKey(64)
         #expect(appState.miniLabConsole.heldMidiNotes.contains(64))
@@ -721,15 +767,21 @@ struct DarkNightMacTests {
         #expect(appState.padLEDColors[1] != pad1Before)
         appState.shell.selectStage(.compose, openLeftPeek: false)
 
-        // 9. 完全静止状態の Compose (Story/Demo/Field音楽信号OFF・減衰完了後) では 20Hz タイマー tick が objectWillChange を 0 回に保つ (MB-R2-02)
+        // 9. 完全静止状態の Compose (Story/Demo/Field音楽信号OFF・減衰完了後) では 20Hz タイマー tick が objectWillChange も renderRevision も動かさない
         appState.selectPattern(0)
         appState.tickComposeOverview(atSec: 60.0)
+        let revAtIdle = appState.renderRevision
         var publishCount = 0
         let cancellable = appState.objectWillChange.sink { _ in publishCount += 1 }
         appState.tickComposeOverviewIfActive(nowSec: 60.05)
         appState.tickComposeOverviewIfActive(nowSec: 60.10)
         cancellable.cancel()
         #expect(publishCount == 0)
+        #expect(appState.renderRevision == revAtIdle)
+
+        // 実機からの静的な中央 Pitch [0xE0, 0x00, 0x40] 受信では不要な減衰アニメーション窓を開かない (SF-R3-01)
+        appState.processGearMIDIPacket(gearKind: .minilab, bytes: [0xE0, 0x00, 0x40])
+        #expect(!appState.isComposeMotionActive(nowSec: 60.20))
 
         // 10. Story 再生中は演出上の暗転区間 (showcase_32s: 23.65s ON -> 24.00s OFF) でも Compose tick が止まらず復帰する (MB-R3-01)
         appState.engine.setStoryPlaying(true, nowSec: 0.0)

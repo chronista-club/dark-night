@@ -34,9 +34,9 @@ swift test --package-path macos
 
 - **静止起動と 5 動詞ステージ（`Compose / Play / Mix / Edit / Produce`）＋ 案β コンソール構成**:
   - `DarkNight.app` を開くと、**1stView = `Compose`** が **静止状態**（Story 自動再生 OFF・`Demo:124BPM` OFF）で立ち上がる。
-  - **上部俯瞰エリア**: `Compose` 上部に **112灯（14×8）天井リグ空間俯瞰ストリップ** が並び、現在の Luau パターン・ノブ造形・`~hq` 共鳴に応じた 112 枚のパネル色・輝度とアクティブカメラ／パターンを一目で俯瞰できる。
+  - **上部俯瞰エリア（配置A：3D Field ライブ投影 ＋ 112灯天井俯瞰）**: `Compose` 上部に **16:9 生 Metal EDR 3D Field ライブ投影ペイン**（左、ワンクリックで折りたたみ／`Play` フル画面へ展開可）と **112灯（14×8）天井リグ空間俯瞰マトリクス**（中）、アクティブパターン／カメラ 4 カット切替（右）が並び、`Play` と行き来しなくても床面反射・霧（`Mod`）・光のテンションベンド（`Pitch`）・カメラアングル・天井 112 枚の配光を同時に直視できる。
   - **中央作業エリア**: Principal 接続として常駐 `club-field`（既定 `[::1]:7879`、`presence.List` により手元 `~hq` 等へ自動追従）へ `ConnectedSlave` 入場し、Center 中央の **構図 X 直交 Node Flow キャンバス**（`Ceiling Grid` / `Floor & Fog` / `Pattern` / `Camera Rig` ──▶ `vision.{light,camera}` ──▶ `FIELD ~hq` ◀── `Ladyland` の `sound.*` 4 ステム）でリアルタイムに SSOT 状態を確認・操作できる。
-  - **下部 `downEdge` ドック**: **Arturia MiniLab mkII (Black Edition 1:1 比率) メインコンソール** が配置され、実機のエンコーダ・パッド・ストリップ・25鍵と画面 UI が双方向にリアルタイム連動する（カメラは `vision.camera`、`Ceiling` / `Density` / `Accent` / `Floor`（`Mod`・25鍵アクセント含む）× `MasterDimmer` と `Blackout` / `Release` は `vision.light`、Cue は `.cue` へ双方向配信され、`Kelvin` / `Orbit`（`Pitch` 含む）/ `Resonance`・Luau パターン選択・Flash はローカル空間エンジン／112灯俯瞰と実機 16 パッド LED へ即時同期。ヘッダのピアノ鍵盤ボタンで **「25鍵フル表示 ⇔ 25鍵を畳んだスリム Deck」**、シェブロンでドック全体の最小化をワンクリック切替可能）。
+  - **下部 `downEdge` ドック**: **Arturia MiniLab mkII (Black Edition 1:1 比率) メインコンソール** が配置され、実機のエンコーダ・パッド・ストリップ・25鍵と画面 UI が双方向にリアルタイム連動する（カメラは `vision.camera`、`Ceiling`（送出時 `Pitch` テンション倍率反映、受信 `DarkNight` ピア側はノブ上限 `0.25..4.75` クランプ）/ `Density` / `Accent` / `Floor`（`Mod`・25鍵アクセント含む）× `MasterDimmer` と `Blackout` / `Release` は `vision.light`、Cue は `.cue` へ双方向配信され、`Kelvin` / `Orbit` / `Resonance`・Luau パターン選択・Flash はローカル空間エンジン／3D Field 投影／112灯俯瞰と実機 16 パッド LED へ即時同期。ヘッダのピアノ鍵盤ボタンで **「25鍵フル表示 ⇔ 25鍵を畳んだスリム Deck」**、シェブロンでドック全体の最小化をワンクリック切替可能）。
   - 左 `CURail` から **`Play`**（生 Metal EDR フルステージ即興演奏・破壊的編集ロック ON）、**`Mix`**（8ch 調光フェーダー卓）、**`Edit`**（Luau パターン＆Story 試運転＋`Demo:124BPM` テスト信号トグル）、**`Produce`**（1080p PNG スチル撮影・EDR ヘッドルーム監査・Apple Vision Pro `DNVP` 送出）を切り替えられる。
 
 ### 1. Rust CLI ライブ試奏ウィンドウ・ヘッドレス書き出し（`crates/dark-night`）
@@ -133,7 +133,7 @@ field watch
 | **Enc 9 Push** | — | `Tab` | 次の `.luau` パターンへステップ送り |
 | **Enc 1..8**（上段 8 基、Relative / Absolute 自動吸収） | `K1`〜`K8` ノブ | `↑`/`↓`, `←`/`→`, `[`/`]`, `-`/`=`, `,`/`.` | 空間コア 8 軸（天井輝度 / 点灯密度 / アクセント混色 / 床面反射・霧 / 色温度 / カメラ周回 / 共鳴感度 / マスターディマー） |
 | **Enc 9..16**（下段 8 基） | — | — | 空間コア 8 軸のファイン・トリム（Relative 設定時は上段の 1/3 ステップ微調整） |
-| **Pitch** タッチストリップ（バネ復帰） | — | — | モメンタリ・カメラ周回ワープ（端まで振り切ると空間 Flash アクセント） |
+| **Pitch** タッチストリップ（バネ復帰） | — | — | **光のテンション・ベンド**（上＝HDR ブラインダー増光スウェル＋氷青シフト ／ 下＝ダッキング減光＋深紅アンバー沈み、離すと元のノブ値を壊さず復帰） |
 | **Mod** タッチストリップ（位置保持） | — | — | 床面反射・ボリューメトリック霧深度の連続ホールド |
 | **25 鍵スリム鍵盤** (`Oct -` / `Oct +`) | — | — | 押鍵ベロシティと音高に応じた空間 HDR フラッシュ & アクセント色リアルタイム演奏（`Oct -2` でも ch 分離によりパッド誤発火ゼロ） |
 | — | — | `P` / `Backspace` | `story.kdl` シーケンスの再生・一時停止 / 先頭（`0.0s`）へ頭出し |

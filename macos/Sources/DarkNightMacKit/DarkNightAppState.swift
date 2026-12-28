@@ -44,6 +44,8 @@ public final class DarkNightAppState: ObservableObject {
     @Published public var visionProTargetPort: UInt16 = 7889
     @Published public private(set) var lastCapturedStillURL: URL?
     @Published public private(set) var logs: [String] = []
+    /// オンデマンド 3D Field 投影ペイン用の軽量フレーム世代カウンタ（`@Published` にしないことで静止時の SwiftUI 再評価を防ぐ）。
+    public private(set) var renderRevision: UInt64 = 1
 
     public let engine = NightEngineBridge()
     public let fieldLink: DarkNightFieldLink
@@ -155,6 +157,7 @@ public final class DarkNightAppState: ObservableObject {
             if gearID == DarkNightLnxLink.minilabGearID {
                 self.engine.resetMiniLabSession()
                 self.syncPublishedEngineState(flushHardwareLeds: false)
+                self.fieldLink.publishVisionStateChanged()
             }
             self.objectWillChange.send()
         }
@@ -163,6 +166,7 @@ public final class DarkNightAppState: ObservableObject {
             if gearID == DarkNightLnxLink.minilabGearID {
                 let frames = self.engine.quiesceMiniLabSysEx()
                 self.syncPublishedEngineState(flushHardwareLeds: false)
+                self.fieldLink.publishVisionStateChanged()
                 return frames
             } else if gearID == DarkNightLnxLink.lpd8GearID {
                 var off = [UInt8](repeating: 0, count: 56)
@@ -234,6 +238,7 @@ public final class DarkNightAppState: ObservableObject {
             if self.shell.workspaceStage == .compose {
                 self.engine.advanceFrame(nowSec: now)
                 self.ceilingOverviewRGB = self.engine.ceilingOverviewRGB112()
+                self.renderRevision &+= 1
             }
             self.objectWillChange.send()
         }
@@ -245,6 +250,7 @@ public final class DarkNightAppState: ObservableObject {
             if self.shell.workspaceStage == .compose {
                 self.engine.advanceFrame(nowSec: now)
                 self.ceilingOverviewRGB = self.engine.ceilingOverviewRGB112()
+                self.renderRevision &+= 1
             }
             self.appendLog("field: received Cue #\(cue.seq) '\(cue.kind)' from \(cue.label ?? "peer")")
             self.objectWillChange.send()
@@ -360,12 +366,14 @@ public final class DarkNightAppState: ObservableObject {
     public func toggleStory() {
         engine.setStoryPlaying(!engine.isStoryPlaying, nowSec: elapsedSec())
         syncPublishedEngineState()
+        fieldLink.publishVisionStateChanged()
         appendLog("story: showcase_32s \(isStoryPlaying ? "playing" : "paused")")
     }
 
     public func rewindStory() {
         engine.rewindStory(nowSec: elapsedSec())
         syncPublishedEngineState()
+        fieldLink.publishVisionStateChanged()
         appendLog("story: rewound to 0.0s")
     }
 
@@ -401,7 +409,7 @@ public final class DarkNightAppState: ObservableObject {
         let now = elapsedSec()
         engine.setFieldResonance(snapshot: fieldLink.ssot, connected: fieldLink.connected, nowSec: now)
         engine.advanceFrame(nowSec: now)
-        syncPublishedEngineState()
+        syncPublishedEngineState(advanceComposeFrame: false)
         if visionProStreamingEnabled {
             emitDNVP()
         }
@@ -416,13 +424,19 @@ public final class DarkNightAppState: ObservableObject {
         syncPublishedEngineState(advanceComposeFrame: false)
     }
 
+    /// `Compose` ステージ上でアニメーション進行が必要な状態（Story / Demo / Field 音楽信号 / Flash・Cue・Release 減衰中）かを返す。
+    public func isComposeMotionActive(nowSec: Double? = nil) -> Bool {
+        let now = nowSec ?? elapsedSec()
+        let hasLiveFieldMusic = fieldLink.connected && fieldLink.ssot.hasMusicalSignal
+        let hasVisibleMotion = isDemoEnabled || hasLiveFieldMusic || now <= transientOverviewUntilSec
+        return isStoryPlaying || (!isBlackout && hasVisibleMotion)
+    }
+
     /// 20Hz タイマー用エントリ: 静止待機中（Story OFF・Demo OFF・Field 音楽信号なし・Flash/Cue/Release 減衰完了後）は
     /// FFI 呼び出しも `@Published` 更新も一切行わず、ウィンドウ再評価を 0 回に保つ。
     public func tickComposeOverviewIfActive(nowSec: Double? = nil) {
         let now = nowSec ?? elapsedSec()
-        let hasLiveFieldMusic = fieldLink.connected && fieldLink.ssot.hasMusicalSignal
-        let hasVisibleMotion = isDemoEnabled || hasLiveFieldMusic || now <= transientOverviewUntilSec
-        guard isStoryPlaying || (!isBlackout && hasVisibleMotion) else {
+        guard isComposeMotionActive(nowSec: now) else {
             return
         }
         tickComposeOverview(atSec: now)
@@ -504,6 +518,7 @@ public final class DarkNightAppState: ObservableObject {
         if ceilingOverviewRGB != nextOverview {
             ceilingOverviewRGB = nextOverview
         }
+        renderRevision &+= 1
         syncMiniLabConsoleTelemetry()
         if flushHardwareLeds {
             syncHardwareGearLEDs()
@@ -530,8 +545,8 @@ public final class DarkNightAppState: ObservableObject {
         if outcome.cameraSelected {
             cameraManuallySelected = true
         }
-        if outcome.surfaceChanged || outcome.cueTriggered {
-            // KeyOn Flash / Pitch Flash / ReleaseOverrides / Cue の減衰を Compose 俯瞰で滑らかに追従させる
+        if outcome.transientEnvelopeStarted || outcome.cueTriggered {
+            // KeyOn Flash / Pad Flash / ReleaseOverrides / Cue の時間減衰がある操作のみ Compose 減衰窓を開く
             armTransientOverviewWindow(nowSec: now)
         }
         if outcome.surfaceChanged || outcome.patternChanged {
@@ -574,11 +589,9 @@ public final class DarkNightAppState: ObservableObject {
     public func setVirtualPitchBend(_ bipolar: Double) {
         let now = elapsedSec()
         let clamped = min(max(bipolar, -1.0), 1.0)
-        if abs(clamped) > 0.88 {
-            armTransientOverviewWindow(nowSec: now)
-        }
         engine.setVirtualPitchBend(clamped, nowSec: now)
         syncPublishedEngineState()
+        fieldLink.publishVisionStateChanged()
     }
 
     public func setVirtualModStrip(_ unit: Double) {

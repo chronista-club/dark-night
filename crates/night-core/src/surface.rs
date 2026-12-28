@@ -89,6 +89,39 @@ pub struct ControlSurfaceState {
     pub blackout: bool,
     pub last_flash_at: Option<TimeUs>,
     pub emitted_cue_count: u64,
+    #[serde(default)]
+    pub pitch_bend: f64,
+}
+
+/// `Pitch` タッチストリップ (`-1.0..=1.0`, 中央 `0.0`) によるモメンタリ光量テンション倍率。
+/// 上方向 (`+`) で最大 `2.35×` のブラインダー増光スウェル、下方向 (`-`) で最小 `0.14×` のダッキング減光を返す。
+pub fn pitch_tension_scale(pitch_bend: f64) -> f64 {
+    let b = if pitch_bend.is_finite() {
+        pitch_bend.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    if b >= 0.0 {
+        1.0 + 1.35 * b
+    } else {
+        (1.0 + 0.86 * b).max(0.14)
+    }
+}
+
+/// `Pitch` タッチストリップ (`-1.0..=1.0`, 中央 `0.0`) による色温度テンション・バイアス (`[R, G, B]`)。
+/// 上方向 (`+`) でクールホワイト〜氷青、下方向 (`-`) で深いウォームアンバーへ滑らかにシフトする。
+pub fn pitch_tension_color_bias(pitch_bend: f64) -> [f32; 3] {
+    let b = if pitch_bend.is_finite() {
+        pitch_bend.clamp(-1.0, 1.0) as f32
+    } else {
+        0.0
+    };
+    if b >= 0.0 {
+        [1.0 - 0.16 * b, 1.0 + 0.04 * b, 1.0 + 0.34 * b]
+    } else {
+        let d = -b;
+        [1.0 + 0.36 * d, 1.0 - 0.12 * d, 1.0 - 0.52 * d]
+    }
 }
 
 impl Default for ControlSurfaceState {
@@ -105,7 +138,17 @@ impl ControlSurfaceState {
             blackout: false,
             last_flash_at: None,
             emitted_cue_count: 0,
+            pitch_bend: 0.0,
         }
+    }
+
+    /// どのノブの `overridden` フラグも汚さずに、バネ復帰 `Pitch` ストリップの一時ベンド量 (`-1.0..=1.0`) を反映する。
+    pub fn set_pitch_bend(&mut self, raw_bipolar: f64) {
+        self.pitch_bend = if raw_bipolar.is_finite() {
+            raw_bipolar.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
     }
 
     pub fn turn_knob(&mut self, knob: Lpd8Knob, raw_value: f64) {
@@ -148,6 +191,7 @@ impl ControlSurfaceState {
     /// Resets manual `overridden` and `released_from` flags across all 8 knob channels
     /// (used when finishing a Live Capture so replaying the captured Story is not masked).
     pub fn clear_manual_overrides(&mut self) {
+        self.pitch_bend = 0.0;
         for (idx, ch) in self.knobs.iter_mut().enumerate() {
             if ch.overridden || ch.released_from.is_some() {
                 ch.overridden = false;

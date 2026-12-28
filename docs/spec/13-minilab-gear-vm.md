@@ -59,11 +59,11 @@
 **Acceptance Criteria:**
 - [ ] MiniLab mkII の上段 Encoders 1..8 で空間コア 8 軸（`CeilingIntensity` .. `MasterDimmer`）が連続制御（Relative は現在値へのスムーズな加算、Absolute は正規化値反映）され、`club-field` (`vision.light`) へ双方向配信される。
 - [ ] Bank 1 (`Pads 1..8`) で `Camera 1..4`・`Blackout`・`Flash`・`SendCue`・`ReleaseOverrides` が動作し、Bank 2 (`Pads 9..16`) で同梱 Luau パターン `1..8` が切り替わり、選択中のカメラおよびアクティブなパターンに対応するパッド LED が点灯する。
-- [ ] Encoder 1 Push (`CC 113`) で `ReleaseOverrides`、Encoder 9 Push (`CC 115`) で次パターン送り、`Pitch` ストリップで空間オービット/フラッシュ表現、`Mod` (`CC 1`) で床面反射・霧表現、25 鍵で空間フラッシュ/リグ演奏アクセントが機能し、既存 AKAI LPD8 mk2 も変わらず動作する。
+- [ ] Encoder 1 Push (`CC 113`) で `ReleaseOverrides`、Encoder 9 Push (`CC 115`) で次パターン送り、`Pitch` ストリップで**光のテンション・ベンド**（上＝HDR ブラインダー増光スウェル＋クールホワイト〜氷青への色温度シフト、下＝ダッキング減光＋ウォームアンバーへの色温度シフト、指を離すと元のノブ設定値を汚さず無傷で復帰）、`Mod` (`CC 1`) で床面反射・霧表現、25 鍵で空間フラッシュ/リグ演奏アクセントが機能し、既存 AKAI LPD8 mk2 も変わらず動作する。
 
-### REQ-MLAB-004: 案β（上部 112 灯空間俯瞰ストリップ ＋ `downEdge` MiniLab mkII コンソール UI）双方向統合
+### REQ-MLAB-004: 案β＋配置A（上部 3D Field ライブ投影 ＆ 112 灯空間俯瞰ストリップ ＋ `downEdge` MiniLab mkII コンソール UI）双方向統合
 
 **Acceptance Criteria:**
-- [ ] `Compose` ステージ上部に `night-core` が評価した 112 灯（`14 × 8`）天井リグの sRGB 俯瞰マトリクス（Blackout 時は完全消灯、ノブ・Luau パターン・共鳴に応じてリアルタイム更新）とカメラ／パターン切替テレメトリを表示する。
+- [ ] `Compose` ステージ上部の俯瞰ストリップ（配置A）に、左側の **16:9 生 Metal EDR 3D Field ライブ投影ペイン**（オンデマンド＋動作中 30fps、完全静止時は描画負荷ゼロ、ワンクリック開閉トグル ＆ `Play` フル画面展開導線付き）と中央の `night-core` 評価 **112 灯（`14 × 8`）天井リグ sRGB 俯瞰マトリクス**、右側のカメラ／Luau パターン切替テレメトリを並べて表示する。
 - [ ] `CUEdgeShell` の `downEdge`（`downEdgeSpan: .center`）に Arturia MiniLab mkII (Black Edition) 1:1 構成（左 `Shift` / `Pad 1-8/9-16` / `Oct -` / `Oct +` + `Pitch` / `Mod` ストリップ、右 `2×8` エンコーダ + `1×8` RGB パッド、下部 `25鍵` スリム鍵盤）を表示し、ワンクリックで「25鍵フル表示 ⇔ 25鍵を畳んだスリム Deck」およびドック最小化を切り替えられる。
-- [ ] 実機 MiniLab mkII の押鍵（`KeyOn`/`KeyOff`）・`Pitch`/`Mod` ストリップ・パッドバンク操作・エンコーダ回転が画面コンソールにリアルタイム反映され、画面コンソール上のマウス操作も同一エンジン経路を通って空間状態・実機 16 パッド LED・および `club-field` 共有 slot（カメラ → `vision.camera`、`Ceiling` / `Density` / `Accent` / `Floor`（`Mod` ストリップ・25鍵アクセント含む）× `MasterDimmer` と `Blackout` / `Release` → `vision.light`、Cue → `.cue`；`ColorTemperature` / `CameraOrbit`（`Pitch` ストリップ含む）/ `ResonanceBlend`・Luau パターン選択・モメンタリ Flash はローカル空間エンジン／112灯俯瞰 ＆ 実機パッド LED）を更新する（`REQ-WIN-005` カラー絵文字ゼロ維持）。
+- [ ] 実機 MiniLab mkII の押鍵（`KeyOn`/`KeyOff`）・`Pitch`/`Mod` ストリップ・パッドバンク操作・エンコーダ回転が画面コンソール・3D Field 投影ペイン・112灯俯瞰にリアルタイム反映され、画面コンソール上のマウス操作も同一エンジン経路を通って空間状態・実機 16 パッド LED・および `club-field` 共有 slot（カメラ → `vision.camera`、`Ceiling`（送出時は `Pitch` テンション倍率を乗算、受信 `DarkNight` ピア側はノブ範囲 `0.25..4.75` にクランプ適用）/ `Density` / `Accent` / `Floor`（`Mod` ストリップ・25鍵アクセント含む）× `MasterDimmer` と `Blackout` / `Release` → `vision.light`、Cue → `.cue`；`ColorTemperature` / `CameraOrbit` / `ResonanceBlend`・Luau パターン選択・モメンタリ Flash はローカル空間エンジン／3D Field 投影／112灯俯瞰 ＆ 実機パッド LED）を更新する（`REQ-WIN-005` カラー絵文字ゼロ維持）。

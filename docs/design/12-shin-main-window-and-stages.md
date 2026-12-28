@@ -50,7 +50,7 @@ flowchart TB
   - `Compose`: `leftPeekOpen = false`, `rightPeekOpen = true`, `rightTab = .inspector`（ノードをクリックすると右インスペクタで即調整できる）。
   - `Play`: `leftPeekOpen = false`, `rightPeekOpen = false`, `isPerformanceLocked = true`（3D バンカーを画面いっぱいに広げ、テキスト入力フォーカス奪取を禁止）。
   - `Mix` / `Edit` / `Produce`: 各シーンの専用目次 L-Peek と連動。
-- `downEdge`（`downEdgeSpan: .center`）には spec 13 Slice 2（案β、`docs/design/13-minilab-gear-vm.md`）に基づき **Arturia MiniLab mkII (Black Edition) コンソールドック**（`MiniLabStageDockView`、25鍵のワンクリック折りたたみ ＆ ドック最小化トグル付き）を統合し、`Compose` 中央上部には 112 灯天井リグ空間俯瞰ストリップ（`ComposeSpatialOverviewBar`）を配置する。
+- `downEdge`（`downEdgeSpan: .center`）には spec 13 Slice 2（案β、`docs/design/13-minilab-gear-vm.md`）に基づき **Arturia MiniLab mkII (Black Edition) コンソールドック**（`MiniLabStageDockView`、25鍵のワンクリック折りたたみ ＆ ドック最小化トグル付き）を統合し、`Compose` 中央上部には 16:9 オンデマンド 3D Field ライブ投影ペイン＋112 灯天井リグ空間俯瞰ストリップ（配置A: `ComposeSpatialOverviewBar`）を配置する。
 
 ### 2. 構図 X `Compose` 直交 Node Flow (`ComposeFlowLayoutMath.swift` & `FlowCableRouter.swift`)
 - すべてのカード原点・寸法は **8pt 格子** 上で純粋関数として導出し、手動ドラッグ自由配置は持たない（同じ状態からは常に同じ美しい図面になる）。
@@ -83,7 +83,7 @@ flowchart TB
 - `night-ffi` は引き続き `night-core` と `night-script` のみに依存し、`visionOS` の `-Z build-std` を一切壊さない。
 - `night_engine_fill_camera_buffers(engine, aspect, out_uniforms_256, out_rig_2816)` を追加し、現在のアクティブカメラ（`0..3`）とウィンドウアスペクト比で単眼 `BunkerGpuUniforms` を出力する。
 - `BunkerMetalView`（`NSViewRepresentable` + `CAMetalLayer`）は `.rgba16Float` / `wantsExtendedDynamicRangeContent = true` / `extendedLinearSRGB` で構成し、同梱 `Contents/Resources/shaders/{bunker_scene,hdr_post}.msl`（開発時はリポジトリ `shaders/*.slang` からの事前/オンデマンド MSL）から 2 パス（Scene HDR → Bloom & EDR ToneMap）を描画する。
-- **静止省電力規律**: `BunkerMetalView` は `Play` および `Edit`（プレビュー表示時）にのみマウントされ、1stView である `Compose` 表示中は Metal フレームタイマー自体を起動しない。
+- **静止省電力規律**: `Play` および `Edit` はフル 60fps で `BunkerMetalView` を駆動する一方、1stView である `Compose` 上部の小型 3D Field ライブ投影ペインは `demandDriven: true` (`preferredFPS: 30.0`) でマウントし、完全静止待機中は FFI 呼び出し・GPU drawable present・`@Published` 更新を一切行わず（負荷ゼロ）、パラメータ操作時と動的共鳴・減衰・Story/Demo 中のみ最大 30fps で描画する。
 
 ## やってはいけないこと
 

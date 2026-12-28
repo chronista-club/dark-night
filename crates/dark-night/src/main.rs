@@ -480,7 +480,10 @@ mod macos_window {
                 }
                 LiveAppEvent::Lnx(BridgeUiNotification::Disconnected) => {
                     self.lpd8_connected = false;
-                    if let Some(win) = &self.window {
+                    if self.surface_state.pitch_bend.abs() > 1e-6 {
+                        self.surface_state.set_pitch_bend(0.0);
+                        self.sync_bridges_and_hud();
+                    } else if let Some(win) = &self.window {
                         win.set_title(&self.format_hud_title());
                     }
                 }
