@@ -1,8 +1,6 @@
 //! AKAI LPD8 mk2 の純粋 MIDI デコーダ & 8 パッド フル RGB LED SysEx エンコーダ。
 //! Action: `mem_1CheEjktMSxYknKkXdCde6`
 
-use serde::{Deserialize, Serialize};
-
 use crate::surface::{ControlSurfaceState, Lpd8Knob, Lpd8Pad};
 
 const MK2_SYSEX_HDR: [u8; 4] = [0xF0, 0x47, 0x7F, 0x4C];
@@ -60,20 +58,7 @@ const DEFAULT_PAD_CCS: [[u8; 8]; 4] = [
     [41, 42, 43, 44, 45, 46, 47, 48],
 ];
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Rgb8 {
-    pub r: u8,
-    pub g: u8,
-    pub b: u8,
-}
-
-impl Rgb8 {
-    pub const OFF: Self = Self { r: 0, g: 0, b: 0 };
-
-    pub const fn new(r: u8, g: u8, b: u8) -> Self {
-        Self { r, g, b }
-    }
-}
+pub use lnx_gear::Rgb as Rgb8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Lpd8InputEvent {
