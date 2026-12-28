@@ -276,4 +276,78 @@ public final class NightEngineBridge {
         guard written == Self.dnvpPacketBytes else { return nil }
         return Data(buf)
     }
+
+    // MARK: - Gear VM FFI (Arturia MiniLab mkII & AKAI LPD8 mk2)
+
+    public enum GearKind: Int32, Sendable {
+        case lpd8 = 0
+        case minilab = 1
+    }
+
+    public struct GearIngestOutcome: Equatable, Sendable {
+        public let rawMask: UInt32
+        public var surfaceChanged: Bool { (rawMask & (1 << 0)) != 0 }
+        public var cueTriggered: Bool { (rawMask & (1 << 1)) != 0 }
+        public var patternChanged: Bool { (rawMask & (1 << 2)) != 0 }
+        public var cameraSelected: Bool { (rawMask & (1 << 3)) != 0 }
+        public var reprobeMiniLab: Bool { (rawMask & (1 << 4)) != 0 }
+    }
+
+    public func resetMiniLabSession() {
+        night_engine_minilab_reset_session(ptr)
+    }
+
+    public func miniLabProbeBurst() -> [[UInt8]] {
+        var buf = [UInt8](repeating: 0, count: 2048)
+        let written = buf.withUnsafeMutableBufferPointer { bPtr in
+            night_engine_minilab_write_probe_burst(ptr, bPtr.baseAddress, bPtr.count)
+        }
+        return Self.unpackLengthPrefixedFrames(buf, written: written)
+    }
+
+    public func pullMiniLabLEDSysEx() -> [[UInt8]] {
+        var buf = [UInt8](repeating: 0, count: 512)
+        let written = buf.withUnsafeMutableBufferPointer { bPtr in
+            night_engine_minilab_pull_led_sysex(ptr, bPtr.baseAddress, bPtr.count)
+        }
+        return Self.unpackLengthPrefixedFrames(buf, written: written)
+    }
+
+    public func quiesceMiniLabSysEx() -> [[UInt8]] {
+        var buf = [UInt8](repeating: 0, count: 512)
+        let written = buf.withUnsafeMutableBufferPointer { bPtr in
+            night_engine_minilab_quiesce(ptr, bPtr.baseAddress, bPtr.count)
+        }
+        return Self.unpackLengthPrefixedFrames(buf, written: written)
+    }
+
+    public func buildLpd8LEDSysEx() -> [UInt8]? {
+        var buf = [UInt8](repeating: 0, count: 56)
+        let ok = buf.withUnsafeMutableBufferPointer { bPtr in
+            night_engine_lpd8_build_led_sysex(ptr, bPtr.baseAddress)
+        }
+        return ok ? buf : nil
+    }
+
+    public func ingestGearMIDI(gearKind: GearKind, bytes: [UInt8], nowSec: Double) -> GearIngestOutcome {
+        guard !bytes.isEmpty else { return GearIngestOutcome(rawMask: 0) }
+        let mask = bytes.withUnsafeBufferPointer { bPtr in
+            night_engine_ingest_gear_midi(ptr, gearKind.rawValue, bPtr.baseAddress, bPtr.count, nowSec)
+        }
+        return GearIngestOutcome(rawMask: mask)
+    }
+
+    private static func unpackLengthPrefixedFrames(_ buf: [UInt8], written: Int) -> [[UInt8]] {
+        guard written > 0, written <= buf.count else { return [] }
+        var out: [[UInt8]] = []
+        var cursor = 0
+        while cursor < written {
+            let frameLen = Int(buf[cursor])
+            cursor += 1
+            guard frameLen > 0, cursor + frameLen <= written else { break }
+            out.append(Array(buf[cursor..<(cursor + frameLen)]))
+            cursor += frameLen
+        }
+        return out
+    }
 }

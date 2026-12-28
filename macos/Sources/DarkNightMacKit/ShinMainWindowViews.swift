@@ -335,14 +335,14 @@ private struct GlobalStageBarView: View {
 
             Spacer(minLength: 8)
 
-            // LPD8 Gear Pill (lnx)
+            // MIDI Gear Pill (lnx: Arturia MiniLab mkII / AKAI LPD8 mk2)
             HStack(spacing: 4) {
                 Circle()
-                    .fill(lnxLink.lpd8Leased ? theme.semanticSuccessText : theme.textTertiary.opacity(0.45))
+                    .fill(lnxLink.anyGearLeased ? theme.semanticSuccessText : theme.textTertiary.opacity(0.45))
                     .frame(width: 6, height: 6)
-                Text("LPD8")
+                Text(lnxLink.activeGearBadgeTitle)
                     .font(DarkNightFont.captionNumber)
-                    .foregroundColor(lnxLink.lpd8Leased ? theme.textPrimary : theme.textTertiary)
+                    .foregroundColor(lnxLink.anyGearLeased ? theme.textPrimary : theme.textTertiary)
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
@@ -829,8 +829,11 @@ private struct RightInspectorPeekView: View {
 
     private var lpd8SurfaceInspector: some View {
         let padLabels = ["Cam 1", "Cam 2", "Cam 3", "Cam 4", "Blackout", "Flash", "Cue", "Release"]
+        let gearTitle = appState.lnxLink.minilabLeased
+            ? "Arturia MiniLab mkII (16 Encoders · 2×8 Pads)"
+            : "AKAI LPD8 mk2 (8 Pads × 8 Knobs)"
         return VStack(alignment: .leading, spacing: CreoUITokens.spacingM) {
-            Text("AKAI LPD8 mk2 (8 Pads × 8 Knobs)")
+            Text(gearTitle)
                 .font(DarkNightFont.deskHeading)
                 .foregroundColor(theme.textPrimary)
 

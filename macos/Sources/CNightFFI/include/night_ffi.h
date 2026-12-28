@@ -113,6 +113,34 @@ size_t night_engine_encode_dnvp(
     size_t out_cap
 );
 
+void night_engine_minilab_reset_session(NightVisionEngine *engine);
+size_t night_engine_minilab_write_probe_burst(
+    const NightVisionEngine *engine,
+    uint8_t *out_bytes,
+    size_t out_cap
+);
+size_t night_engine_minilab_pull_led_sysex(
+    NightVisionEngine *engine,
+    uint8_t *out_bytes,
+    size_t out_cap
+);
+size_t night_engine_minilab_quiesce(
+    NightVisionEngine *engine,
+    uint8_t *out_bytes,
+    size_t out_cap
+);
+bool night_engine_lpd8_build_led_sysex(
+    const NightVisionEngine *engine,
+    uint8_t *out_56
+);
+uint32_t night_engine_ingest_gear_midi(
+    NightVisionEngine *engine,
+    int32_t gear_kind,
+    const uint8_t *bytes,
+    size_t len,
+    double now_sec
+);
+
 #ifdef __cplusplus
 }
 #endif

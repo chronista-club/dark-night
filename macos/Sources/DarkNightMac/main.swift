@@ -7,6 +7,8 @@ import Foundation
 import SwiftUI
 
 public final class DarkNightAppDelegate: NSObject, NSApplicationDelegate {
+    private var isTerminating = false
+
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
@@ -14,6 +16,18 @@ public final class DarkNightAppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !isTerminating, let state = DarkNightAppState.activeInstanceForTermination else {
+            return .terminateNow
+        }
+        isTerminating = true
+        Task { @MainActor in
+            await state.stopAndWait()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }
 

@@ -9,9 +9,10 @@ use std::{
 };
 
 use dark_night::lnx_bridge::{
-    DARK_NIGHT_CLIENT_ID, DARK_NIGHT_DISPLAY_NAME, Lpd8SessionDirective,
-    build_initial_lease_sysex_burst, connect_lnx_from_paths, is_authorized_lnx_port,
-    plan_lpd8_directive, resolve_lnx_endpoint_candidates, spawn_lnx_lpd8_bridge,
+    DARK_NIGHT_CLIENT_ID, DARK_NIGHT_DISPLAY_NAME, Lpd8SessionDirective, MINILAB_GEAR_ID,
+    build_initial_lease_sysex_burst, build_minilab_initial_lease_sysex_burst,
+    connect_lnx_from_paths, is_authorized_lnx_port, plan_gear_directive, plan_lpd8_directive,
+    resolve_lnx_endpoint_candidates, spawn_lnx_lpd8_bridge,
 };
 use lnx_client::protocol::{
     Assignment, GearState, Lease, PROTOCOL_VERSION, Phase,
@@ -351,4 +352,57 @@ async fn req_mas_003_falls_through_stale_endpoint_json_to_live_lnx_candidate() {
     let _ = h6.shutdown().await;
     let _ = h4.shutdown().await;
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn req_mlab_001_plans_minilab_lease_and_builds_non_destructive_working_memory_burst() {
+    let mut minilab = base_lpd8_view();
+    minilab.state.gear_id = MINILAB_GEAR_ID.to_string();
+    minilab.state.profile_id = MINILAB_GEAR_ID.to_string();
+    minilab.state.name = "Arturia MiniLab mkII".to_string();
+    minilab.state.assignment.client_id = Some("dark-night".to_string());
+    minilab.state.phase = Phase::Active;
+    minilab.state.lease = Some(Lease {
+        session_id: "ses-dn".to_string(),
+        token: "epoch:21".to_string(),
+    });
+    minilab.native_ports = NativePorts {
+        inputs: vec![
+            "Arturia MiniLab mkII".to_string(),
+            "Lnx/dark-night/epoch:21/3589898850 | Arturia MiniLab mkII".to_string(),
+        ],
+        outputs: vec!["Lnx/dark-night/epoch:21/663654761 | Arturia MiniLab mkII".to_string()],
+    };
+
+    let snap = make_snapshot("ses-dn", minilab);
+    assert_eq!(
+        plan_gear_directive(&snap, MINILAB_GEAR_ID, true),
+        Lpd8SessionDirective::ActiveLease {
+            lease_token: "epoch:21".to_string(),
+            authorized_inputs: vec![
+                "Lnx/dark-night/epoch:21/3589898850 | Arturia MiniLab mkII".to_string()
+            ],
+            authorized_output: Some(
+                "Lnx/dark-night/epoch:21/663654761 | Arturia MiniLab mkII".to_string()
+            ),
+        }
+    );
+
+    let mut vm = night_core::MiniLabVm::new();
+    let mut leds = [Rgb8::OFF; 16];
+    leds[0] = Rgb8::new(235, 245, 255);
+    leds[8] = Rgb8::new(20, 220, 80);
+    let burst = build_minilab_initial_lease_sysex_burst(&mut vm, &leds);
+    // 16 initial Pad LED frames (cmd = 0x02, param = 0x10) + read-only Working Memory GET frames (cmd = 0x01)
+    assert!(burst.len() > 16);
+    for (idx, (bytes, _)) in burst.iter().enumerate() {
+        assert_eq!(bytes[0], 0xF0);
+        assert_eq!(*bytes.last().unwrap(), 0xF7);
+        if idx < 16 {
+            assert_eq!(bytes[6], 0x02);
+            assert_eq!(bytes[8], 0x10);
+        } else {
+            assert_eq!(bytes[6], 0x01, "Working Memory probe must be read-only GET");
+        }
+    }
 }

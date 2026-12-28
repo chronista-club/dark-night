@@ -177,9 +177,10 @@ mod macos_window {
     };
     use night_core::{
         AppLocale, ControlSurfaceState, DnvpPacket, FieldHudStatus, HudSnapshot,
-        LiveResonanceSources, Lpd8InputEvent, Lpd8Knob, ResonanceInput, ResonanceSource,
-        SpaceBlueprint, TimeUs, UserPrefs, apply_vision_directive,
-        format_localized_hud_title_with_field, resolve_effective_resonance_with_field,
+        LiveResonanceSources, Lpd8InputEvent, Lpd8Knob, Lpd8Pad, ResonanceInput, ResonanceSource,
+        SpaceBlueprint, SpacePatchOutcome, TimeUs, UserPrefs, apply_gear_event_to_surface,
+        apply_vision_directive, derive_minilab_pad_colors, format_localized_hud_title_with_field,
+        resolve_effective_resonance_with_field,
     };
     use night_rhi::metal::{MetalBunkerRenderer, MetalWindowSurface};
     use night_script::PatternBank;
@@ -365,6 +366,12 @@ mod macos_window {
                 self.pattern_bank
                     .evaluate_frame(&self.blueprint, &self.surface_state, &resonance);
             self.lnx_bridge.set_pad_colors(rig.pad_leds);
+            self.lnx_bridge
+                .set_minilab_pad_colors(derive_minilab_pad_colors(
+                    &self.surface_state,
+                    self.pattern_bank.active_index(),
+                    self.pattern_bank.len(),
+                ));
             self.publish_surface_to_bridges();
             self.vision_sender.emit(
                 &self.surface_state,
@@ -492,6 +499,56 @@ mod macos_window {
                     self.surface_state.hit_pad(pad, surface_playhead);
                     self.story_session.on_pad(pad, local_now);
                     self.sync_bridges_and_hud();
+                }
+                LiveAppEvent::Lnx(BridgeUiNotification::GearInput(ev)) => {
+                    let local_now = self.now_us();
+                    let surface_playhead = self.burst_bridge.playhead_at(local_now);
+                    let outcome =
+                        apply_gear_event_to_surface(&mut self.surface_state, ev, surface_playhead);
+                    match outcome {
+                        SpacePatchOutcome::NoOp => {}
+                        SpacePatchOutcome::SurfaceChanged | SpacePatchOutcome::CueTriggered => {
+                            if let night_core::GearControlEvent::PadPress { index: 0..=7, .. } = ev
+                            {
+                                let pads = [
+                                    Lpd8Pad::Camera1,
+                                    Lpd8Pad::Camera2,
+                                    Lpd8Pad::Camera3,
+                                    Lpd8Pad::Camera4,
+                                    Lpd8Pad::Blackout,
+                                    Lpd8Pad::Flash,
+                                    Lpd8Pad::SendCue,
+                                    Lpd8Pad::ReleaseOverrides,
+                                ];
+                                if let Some(&pad) = pads.get(usize::from(match ev {
+                                    night_core::GearControlEvent::PadPress { index, .. } => index,
+                                    _ => 255,
+                                })) {
+                                    self.story_session.on_pad(pad, local_now);
+                                }
+                            }
+                            self.sync_bridges_and_hud();
+                        }
+                        SpacePatchOutcome::SelectPattern(idx) => {
+                            if idx < self.pattern_bank.len() {
+                                let _ = self.pattern_bank.select_index(Some(idx));
+                                self.sync_bridges_and_hud();
+                            }
+                        }
+                        SpacePatchOutcome::StepPattern(delta) => {
+                            let count = self.pattern_bank.len() as i32;
+                            if count > 0 {
+                                let cur = self
+                                    .pattern_bank
+                                    .active_index()
+                                    .map(|i| i as i32)
+                                    .unwrap_or(0);
+                                let next = (cur + delta).rem_euclid(count) as usize;
+                                let _ = self.pattern_bank.select_index(Some(next));
+                                self.sync_bridges_and_hud();
+                            }
+                        }
+                    }
                 }
                 LiveAppEvent::Burst(BurstUiNotification::Connected) => {
                     self.burst_connected = true;
@@ -846,6 +903,12 @@ mod macos_window {
                             &resonance,
                         );
                         self.lnx_bridge.set_pad_colors(rig.pad_leds);
+                        self.lnx_bridge
+                            .set_minilab_pad_colors(derive_minilab_pad_colors(
+                                &self.surface_state,
+                                self.pattern_bank.active_index(),
+                                self.pattern_bank.len(),
+                            ));
                         if self.vision_sender.last_send.elapsed() >= Duration::from_millis(16) {
                             self.vision_sender.emit(
                                 &self.surface_state,

@@ -59,7 +59,10 @@ let package = Package(
         ),
         .testTarget(
             name: "DarkNightMacTests",
-            dependencies: ["DarkNightMacKit"],
+            dependencies: [
+                "DarkNightMacKit",
+                .product(name: "LnxClient", package: "lnx"),
+            ],
             path: "Tests/DarkNightMacTests",
             swiftSettings: [
                 .swiftLanguageMode(.v5)
