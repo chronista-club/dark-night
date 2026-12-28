@@ -358,6 +358,17 @@ impl MiniLabVm {
         (events, off_frames)
     }
 
+    /// 全 16 MIDI チャンネルを横断し、いずれかのチャンネルで保持中（`KeyOn` 未解放）のノート `0..127` を 128-bit ビットマップ（16B）で返す。
+    pub fn active_notes_bitmap(&self) -> [u8; 16] {
+        let mut bitmap = [0u8; 16];
+        for note in 0..128usize {
+            if self.active_notes.iter().any(|ch_notes| ch_notes[note]) {
+                bitmap[note / 8] |= 1u8 << (note % 8);
+            }
+        }
+        bitmap
+    }
+
     fn drain_active_notes(&mut self, out: &mut Vec<GearControlEvent>) {
         for (ch, notes) in self.active_notes.iter_mut().enumerate() {
             for (note, active) in notes.iter_mut().enumerate() {

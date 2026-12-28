@@ -1,8 +1,8 @@
 # 13. Arturia MiniLab mkII Gear VM と 2 段クッション設計
 
 > **Status**: Active（Status log 参照）
-> **Related**: spec 13, `mem_1CiTQercLpu5Vex4Qt4WcC`
-> **対象**: `crates/night-core/src/minilab_vm.rs`, `crates/night-core/src/control_patch.rs`, `crates/night-ffi/src/lib.rs`, `crates/dark-night/src/lnx_bridge.rs`, `macos/Sources/DarkNightMacKit/DarkNightLnxLink.swift`, `macos/Sources/DarkNightMac/main.swift`, `formal/quint/minilab_vm.qnt`, `formal/lean/MiniLabCore.lean`
+> **Related**: spec 12, spec 13, `mem_1CiTQercLpu5Vex4Qt4WcC`, `mem_1CiTW5x8kkWUp2iakRwvLG`
+> **対象**: `crates/night-core/src/minilab_vm.rs`, `crates/night-core/src/control_patch.rs`, `crates/night-core/src/rig.rs`, `crates/night-ffi/src/lib.rs`, `crates/dark-night/src/lnx_bridge.rs`, `macos/Sources/DarkNightMacKit/DarkNightLnxLink.swift`, `macos/Sources/DarkNightMacKit/MiniLabConsoleModel.swift`, `macos/Sources/DarkNightMacKit/MiniLabConsoleView.swift`, `macos/Sources/DarkNightMac/main.swift`, `formal/quint/minilab_vm.qnt`, `formal/lean/MiniLabCore.lean`
 
 ## Abstract
 
@@ -63,14 +63,20 @@ flowchart TD
 3. **FFI 共有と macOS アプリ終了クリーンアップ**:
    - `night-ffi` に MiniLab / LPD8 受信バイト投入・16 パッド LED SysEx 差分回収 API を追加し、Swift 側に MIDI デコード状態機械を二重実装しない。
    - `DarkNightAppDelegate`（`macos/Sources/DarkNightMac/main.swift`）の `applicationShouldTerminate(_:)` が `.terminateLater` を返し、`await appState.stopAndWait()`（350ms 上限タイムアウト付きで全 16 パッド消灯フレーム送出 + `await client.close()` + `await fieldLink.stop()`）の完了後に `reply(toApplicationShouldTerminate: true)` を返すことで、終了時の実機消灯と再起動直後の `already_connected` レース根絶を両立させる。
+4. **案β UI 統合（Slice 2: `ComposeSpatialOverviewBar` + `downEdge` `MiniLabStageDockView`）**:
+   - `night_core::rig::derive_ceiling_overview_srgb_112` が `BunkerGpuUniforms` と `BunkerRigGpuBuffer` から 14×8=112 セルのトーンマップ済み sRGB (`[u8; 336]`) を純粋導出し、`night_engine_fill_ceiling_overview_rgb` 経由で `Compose` 上部の俯瞰ストリップへ供給する（第 2 の Metal スワップチェーンを持たず静止時も軽量）。
+   - `night_engine_fill_minilab_telemetry` が実機からの最新 `pitch_bend`・`mod_wheel`・最終パッドバンク (`0` or `1`)・128-bit `active_notes_bitmap` を `MiniLabConsoleState` へ投影する。画面上の仮想操作（25鍵・`Pitch`・`Mod`）は実機の分割 SysEx 受信バッファやチャンネル設定と干渉しないよう物理 MIDI デコーダ（`MiniLabVm::decode_packet`）を通さず、専用 FFI 経由で正規化イベント層（クッション②: `apply_gear_event_to_surface`）へ直接合流させ、押鍵表示は実機 bitmap と仮想 bitmap の OR で合成する。
 
 ## やってはいけない
 
 - **物理 CoreMIDI ポートの直接オープン禁止**: 必ず `snapshot.owns(gear)` かつ `Lnx/dark-night/<lease_token>/` プレフィックスを満たす `nativeInputs` / `nativeOutputs` のみを触る。
+- **仮想コンソール操作を合成 MIDI バイト列として `MiniLabVm::decode_packet` に流すことの禁止**: 実機からの分割 SysEx プローブ応答の破棄やカスタムパッド ch 設定との衝突を招くため、仮想操作は必ずクッション②（正規化 `GearControlEvent`）へ合流させる。
 - **Encoder 1 / 9 を無条件に Absolute (`val / 127.0`) として扱うことの禁止**: MiniLab mkII の工場出荷 Memory 8 では `CC 112` / `CC 114` が Relative #1 (`61..67`) であるため、モードを無視するとノブが 50% 付近に張り付く。
 - **ch10 パッド Note `36..43` と ch1 鍵盤 Note `36..43` のチャンネル無視混同の禁止**: `Oct -2` 時の鍵盤 C1..G1 がパッド誤爆を引き起こすため、必ず MIDI チャンネルを区別する。
 - **MiniLab 本体 Flash スロット (`0x01..0x08`) への書き込み SysEx (`06` SAVE 等) の禁止**: ユーザーのプリセットを破壊しないよう Working Memory (`0x00`) の読み取りと揮発 LED 更新のみを行う。
+- **SwiftUI における `.offset` 後の `.gesture` / `.contentShape` 配置の禁止**: 25鍵の黒鍵等で `.offset` の後ろに `.gesture` を置くとレイアウト原点側に当たり判定が残るため、当たり判定とアクセシビリティ要素を付与した上で `.padding(.leading, ...)` でレイアウト枠ごと配置する。
 
 ## Status log
 
 - 2026-12-28: Active（`mem_1CiTQercLpu5Vex4Qt4WcC`、実機 FW `2.1.1` Working Memory プローブ反映、Lean 4 空公理 17 定理・Quint 42 シナリオ/30 チェック・Santa Dual Review PASS）。
+- 2026-12-28: Slice 2（`mem_1CiTW5x8kkWUp2iakRwvLG`、案β 上部 112 灯空間俯瞰ストリップ ＋ `CUEdgeShell.downEdge` Arturia MiniLab mkII コンソールドック・25鍵折りたたみトグル）を統合。

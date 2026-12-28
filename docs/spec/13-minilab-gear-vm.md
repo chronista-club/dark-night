@@ -1,8 +1,8 @@
-# 13. Arturia MiniLab mkII Gear VM と空間コントロールパッチ（Slice 1）
+# 13. Arturia MiniLab mkII Gear VM・空間コントロールパッチ・シン・Main Window コンソール UI（Slice 1 & Slice 2）
 
 > **Status**: Active（Status log 参照）
-> **Related**: spec 03, spec 11, spec 12, `mem_1CiTQercLpu5Vex4Qt4WcC`
-> **対象**: `crates/night-core/src/minilab_vm.rs`, `crates/night-core/src/control_patch.rs`, `crates/night-ffi/src/lib.rs`, `crates/dark-night/src/lnx_bridge.rs`, `macos/Sources/DarkNightMacKit/DarkNightLnxLink.swift`, `formal/quint/minilab_vm.qnt`, `formal/lean/MiniLabCore.lean`
+> **Related**: spec 03, spec 11, spec 12, `mem_1CiTQercLpu5Vex4Qt4WcC`, `mem_1CiTW5x8kkWUp2iakRwvLG`
+> **対象**: `crates/night-core/src/minilab_vm.rs`, `crates/night-core/src/control_patch.rs`, `crates/night-core/src/rig.rs`, `crates/night-ffi/src/lib.rs`, `crates/dark-night/src/lnx_bridge.rs`, `macos/Sources/DarkNightMacKit/`, `formal/quint/minilab_vm.qnt`, `formal/lean/MiniLabCore.lean`
 
 ## Abstract
 
@@ -29,9 +29,11 @@
 - **`lnx` (`nativeMIDI: true`) 双方向リンク**:
   - macOS `DarkNight.app`（`DarkNightLnxLink.swift` + `CNightFFI`）および Rust CLI（`crates/dark-night/src/lnx_bridge.rs`）で `minilab` / `lpd8` のリース認可済み仮想ポート（`Lnx/dark-night/<lease_token>/...`）のみを入出力し、`SendMidi` でパッド LED をリアルタイム点灯させ、`Quiesce` / アプリ終了時に消灯・クリーン切断する。
 
-### Out of Scope (Slice 2 / Slice 3)
+- **案β メインウィンドウ統合（Slice 2）**:
+  - `Compose` ステージ上部の **112灯（14×8）天井リグ空間俯瞰ストリップ**（`night-core` 実評価のセル輝度・色とカメラ/パターン/出力テレメトリ）と、`CUEdgeShell` `downEdge` の **Arturia MiniLab mkII (Black Edition 1:1 比率) コンソールドック**（25鍵の展開 ⇔ スリム Deck 折りたたみトグル付き、実機操作 ⇄ 画面操作 ⇄ 実機 16 パッド LED ⇄ `~hq` `vision.*` の双方向同期）。
 
-- **Slice 2**: `DarkNight for Mac` メインウィンドウ内への MiniLab mkII フルフェイスプレート GUI コンソール統合。
+### Out of Scope (Slice 3)
+
 - **Slice 3**: 実証済みの純粋 `MiniLabVm` と `formal/` の `lnx` リポジトリ（`crates/lnx-gear`）への昇格・移設。
 
 ## Requirements
@@ -58,3 +60,10 @@
 - [ ] MiniLab mkII の上段 Encoders 1..8 で空間コア 8 軸（`CeilingIntensity` .. `MasterDimmer`）が連続制御（Relative は現在値へのスムーズな加算、Absolute は正規化値反映）され、`club-field` (`vision.light`) へ双方向配信される。
 - [ ] Bank 1 (`Pads 1..8`) で `Camera 1..4`・`Blackout`・`Flash`・`SendCue`・`ReleaseOverrides` が動作し、Bank 2 (`Pads 9..16`) で同梱 Luau パターン `1..8` が切り替わり、選択中のカメラおよびアクティブなパターンに対応するパッド LED が点灯する。
 - [ ] Encoder 1 Push (`CC 113`) で `ReleaseOverrides`、Encoder 9 Push (`CC 115`) で次パターン送り、`Pitch` ストリップで空間オービット/フラッシュ表現、`Mod` (`CC 1`) で床面反射・霧表現、25 鍵で空間フラッシュ/リグ演奏アクセントが機能し、既存 AKAI LPD8 mk2 も変わらず動作する。
+
+### REQ-MLAB-004: 案β（上部 112 灯空間俯瞰ストリップ ＋ `downEdge` MiniLab mkII コンソール UI）双方向統合
+
+**Acceptance Criteria:**
+- [ ] `Compose` ステージ上部に `night-core` が評価した 112 灯（`14 × 8`）天井リグの sRGB 俯瞰マトリクス（Blackout 時は完全消灯、ノブ・Luau パターン・共鳴に応じてリアルタイム更新）とカメラ／パターン切替テレメトリを表示する。
+- [ ] `CUEdgeShell` の `downEdge`（`downEdgeSpan: .center`）に Arturia MiniLab mkII (Black Edition) 1:1 構成（左 `Shift` / `Pad 1-8/9-16` / `Oct -` / `Oct +` + `Pitch` / `Mod` ストリップ、右 `2×8` エンコーダ + `1×8` RGB パッド、下部 `25鍵` スリム鍵盤）を表示し、ワンクリックで「25鍵フル表示 ⇔ 25鍵を畳んだスリム Deck」およびドック最小化を切り替えられる。
+- [ ] 実機 MiniLab mkII の押鍵（`KeyOn`/`KeyOff`）・`Pitch`/`Mod` ストリップ・パッドバンク操作・エンコーダ回転が画面コンソールにリアルタイム反映され、画面コンソール上のマウス操作も同一エンジン経路を通って空間状態・実機 16 パッド LED・および `club-field` 共有 slot（カメラ → `vision.camera`、`Ceiling` / `Density` / `Accent` / `Floor`（`Mod` ストリップ・25鍵アクセント含む）× `MasterDimmer` と `Blackout` / `Release` → `vision.light`、Cue → `.cue`；`ColorTemperature` / `CameraOrbit`（`Pitch` ストリップ含む）/ `ResonanceBlend`・Luau パターン選択・モメンタリ Flash はローカル空間エンジン／112灯俯瞰 ＆ 実機パッド LED）を更新する（`REQ-WIN-005` カラー絵文字ゼロ維持）。

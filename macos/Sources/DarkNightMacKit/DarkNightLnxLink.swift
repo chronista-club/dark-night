@@ -32,6 +32,7 @@ public final class DarkNightLnxLink: ObservableObject {
     public var onPadHit: ((Int) -> Void)?
     public var onRawMIDI: ((NightEngineBridge.GearKind, [UInt8]) -> Void)?
     public var onGearAttached: ((String) -> Void)?
+    public var onGearDetached: ((String) -> Void)?
     public var onBuildQuiesceFrames: ((String) -> [[UInt8]])?
     public var onLog: ((String) -> Void)?
 
@@ -353,15 +354,20 @@ public final class DarkNightLnxLink: ObservableObject {
         if let old = bindings.removeValue(forKey: gearID) {
             old.disposeMIDI()
             syncLeasePublishedFlags()
+            onGearDetached?(gearID)
         }
     }
 
     private func teardownAllBindings() {
+        let detachedIDs = Array(bindings.keys)
         for (_, b) in bindings {
             b.disposeMIDI()
         }
         bindings.removeAll()
         syncLeasePublishedFlags()
+        for gearID in detachedIDs {
+            onGearDetached?(gearID)
+        }
     }
 
     private func syncLeasePublishedFlags() {

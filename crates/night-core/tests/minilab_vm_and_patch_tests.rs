@@ -2,10 +2,11 @@
 //! Action: `mem_1CiTQercLpu5Vex4Qt4WcC` (Spec: `docs/spec/13-minilab-gear-vm.md`)
 
 use night_core::{
-    ControlSurfaceState, GearControlEvent, Lpd8InputEvent, Lpd8Knob, Lpd8Pad, MiniLabLedColor,
-    MiniLabVm, Rgb8, SpacePatchOutcome, TimeUs, apply_gear_event_to_surface,
-    apply_lpd8_event_to_surface, derive_minilab_pad_colors, encode_minilab_pad_led_sysex,
-    pad_control_id, quantize_rgb_to_minilab,
+    CEILING_OVERVIEW_CELLS, CEILING_OVERVIEW_RGB_BYTES, ControlSurfaceState, GearControlEvent,
+    Lpd8InputEvent, Lpd8Knob, Lpd8Pad, MiniLabLedColor, MiniLabVm, ResonanceInput, Rgb8,
+    SceneRigState, SpaceBlueprint, SpacePatchOutcome, TimeUs, apply_gear_event_to_surface,
+    apply_lpd8_event_to_surface, derive_ceiling_overview_srgb_112, derive_minilab_pad_colors,
+    encode_minilab_pad_led_sysex, pad_control_id, quantize_rgb_to_minilab,
 };
 
 #[test]
@@ -298,11 +299,22 @@ fn led_shadow_diff_memory_recall_resync_and_quiesce_cleanup() {
     // Unplug without Quiesce while holding Bank 2 CC 22, Enc 1 Push CC 113, and Key 60:
     // reset_session() must drain held KeyOff and clear latches so reconnect press fires immediately.
     let _ = vm.decode_packet(&[0xB0, 22, 127, 0xB0, 113, 127, 0x90, 60, 100]);
+    assert_ne!(vm.active_notes_bitmap()[60 / 8] & (1 << (60 % 8)), 0);
+
+    // Multi-channel same-note hold (ch1 60 + ch2 60): releasing ch1 must keep note 60 active in bitmap
+    let _ = vm.decode_packet(&[0x91, 60, 100, 0x80, 60, 0]);
+    assert_ne!(
+        vm.active_notes_bitmap()[60 / 8] & (1 << (60 % 8)),
+        0,
+        "ch2 still holds note 60, so bitmap bit 60 must remain set"
+    );
+
     let drained = vm.reset_session();
+    assert_eq!(vm.active_notes_bitmap(), [0u8; 16]);
     assert_eq!(
         drained,
         vec![GearControlEvent::KeyOff {
-            channel: 0,
+            channel: 1,
             note: 60
         }]
     );
@@ -393,4 +405,91 @@ fn space_control_patch_routes_minilab_and_preserves_lpd8_compatibility() {
     assert_eq!(quantize_rgb_to_minilab(leds16[0]), MiniLabLedColor::Blue);
     assert_eq!(quantize_rgb_to_minilab(leds16[10]), MiniLabLedColor::Green);
     assert_eq!(quantize_rgb_to_minilab(leds16[8]), MiniLabLedColor::Blue);
+}
+
+#[test]
+fn req_mlab_004_derives_112_panel_ceiling_overview_srgb_and_honors_blackout_and_dimmer() {
+    let kdl = include_str!("../../../clubs/bunker.kdl");
+    let bp = SpaceBlueprint::parse_kdl(kdl).expect("bunker.kdl must parse");
+    let mut surface = ControlSurfaceState::new();
+    let res = ResonanceInput::default();
+    let mut rig = SceneRigState::from_baseline(&bp, &surface, &res);
+
+    // 1. Origin procedural baseline (cell_mode_mix == 0): emits non-zero sRGB across 112 cells
+    assert_eq!(CEILING_OVERVIEW_CELLS, 112);
+    assert_eq!(CEILING_OVERVIEW_RGB_BYTES, 336);
+    let baseline = derive_ceiling_overview_srgb_112(&bp, &surface, &rig, &res);
+    assert_eq!(baseline.len(), 336);
+    let sum_base: u64 = baseline.iter().map(|&b| u64::from(b)).sum();
+    assert!(
+        sum_base > 0,
+        "lit ceiling must produce non-zero overview sRGB"
+    );
+    assert!(
+        baseline.iter().all(|&b| b < 240),
+        "75% standby HDR must preserve sRGB headroom instead of hard-clipping to 255"
+    );
+
+    // Turning CeilingIntensity from 0.75 -> 1.00 strictly increases overview brightness
+    let mut full_surface = ControlSurfaceState::new();
+    full_surface.turn_knob(Lpd8Knob::CeilingIntensity, 1.0);
+    let full_rig = SceneRigState::from_baseline(&bp, &full_surface, &res);
+    let full_srgb = derive_ceiling_overview_srgb_112(&bp, &full_surface, &full_rig, &res);
+    let sum_full: u64 = full_srgb.iter().map(|&b| u64::from(b)).sum();
+    assert!(
+        sum_full > sum_base,
+        "100% ceiling ({sum_full}) must render brighter than 75% standby ({sum_base})"
+    );
+
+    // 2. cell_mode = 0.0 + partial cell weight w = 0.65 (01_bunker_breathe.luau breathing overlay)
+    // must blend cell HDR onto procedural grid instead of ignoring cells when cell_mode == 0!
+    let mut breathe_rig = SceneRigState::from_baseline(&bp, &surface, &res);
+    breathe_rig.set_cell_mode(0.0);
+    breathe_rig.clear_cells([0.0, 0.0, 0.0], 0.0);
+    let no_overlay = derive_ceiling_overview_srgb_112(&bp, &surface, &breathe_rig, &res);
+    breathe_rig.set_cell(0, 0, [10.0, 8.0, 2.0], 0.65);
+    let with_overlay = derive_ceiling_overview_srgb_112(&bp, &surface, &breathe_rig, &res);
+    assert!(
+        with_overlay[0] > no_overlay[0],
+        "cell_mode=0 with cell.w=0.65 must visibly brighten cell (0,0): got {} vs {}",
+        with_overlay[0],
+        no_overlay[0]
+    );
+
+    // 3. cell_mode = 1.0 respects partial weight w = 0.25 vs w = 1.0 (shader lerp(0, cell, w))
+    rig.set_cell_mode(1.0);
+    rig.clear_cells([0.0, 0.0, 0.0], 1.0);
+    rig.set_cell(0, 0, [4.0, 2.0, 0.5], 0.25);
+    rig.set_cell(0, 2, [4.0, 2.0, 0.5], 1.0);
+    let custom = derive_ceiling_overview_srgb_112(&bp, &surface, &rig, &res);
+    assert!(
+        custom[0] > 0 && custom[0] < custom[6],
+        "w=0.25 ({}) must render strictly dimmer than w=1.0 ({})",
+        custom[0],
+        custom[6]
+    );
+    assert_eq!(&custom[3..6], &[0, 0, 0]);
+
+    // 4. MasterDimmer = 0.5 must NOT double-multiply dimmer on procedural panels, and Dimmer = 0.0 zeroes all 336B
+    let mut half_dim_surface = ControlSurfaceState::new();
+    half_dim_surface.turn_knob(Lpd8Knob::MasterDimmer, 0.5);
+    let half_rig = SceneRigState::from_baseline(&bp, &half_dim_surface, &res);
+    let half_srgb = derive_ceiling_overview_srgb_112(&bp, &half_dim_surface, &half_rig, &res);
+    let sum_half: u64 = half_srgb.iter().map(|&b| u64::from(b)).sum();
+    // With single dimmer (0.5x linear + Reinhard + gamma 1/2.2), sum_half is > 72% of sum_base; double-dimming drops < 60%
+    assert!(
+        sum_half * 100 > sum_base * 70 && sum_half < sum_base,
+        "50% MasterDimmer ({sum_half}) must scale linearly without double-dimming vs 100% ({sum_base})"
+    );
+
+    let mut zero_dim_surface = ControlSurfaceState::new();
+    zero_dim_surface.turn_knob(Lpd8Knob::MasterDimmer, 0.0);
+    let zero_rig = SceneRigState::from_baseline(&bp, &zero_dim_surface, &res);
+    let zero_srgb = derive_ceiling_overview_srgb_112(&bp, &zero_dim_surface, &zero_rig, &res);
+    assert!(zero_srgb.iter().all(|&b| b == 0));
+
+    // 5. Blackout zeroes all 112 panels immediately
+    surface.blackout = true;
+    let black = derive_ceiling_overview_srgb_112(&bp, &surface, &rig, &res);
+    assert!(black.iter().all(|&b| b == 0));
 }

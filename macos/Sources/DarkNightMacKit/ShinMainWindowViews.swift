@@ -147,6 +147,8 @@ private struct InnerShellView: View {
                 peekWidth: rightPeekWidth,
                 peekOpen: appState.shell.currentPosture.rightPeekOpen
             )
+        } downEdge: {
+            MiniLabStageDockView(appState: appState, lnxLink: appState.lnxLink)
         }
         .background(theme.surfaceBgBase)
     }
@@ -197,7 +199,10 @@ private struct InnerShellView: View {
     private var centerStageContent: some View {
         switch appState.shell.workspaceStage {
         case .compose:
-            ComposeNodeFlowView(appState: appState, fieldLink: appState.fieldLink)
+            VStack(spacing: 0) {
+                ComposeSpatialOverviewBar(appState: appState, fieldLink: appState.fieldLink)
+                ComposeNodeFlowView(appState: appState, fieldLink: appState.fieldLink)
+            }
         case .play:
             PlayStageView(appState: appState, fieldLink: appState.fieldLink)
         case .mix:

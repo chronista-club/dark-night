@@ -29,6 +29,11 @@ public final class DarkNightAppState: ObservableObject {
     @Published public private(set) var isStoryPlaying: Bool = false
     @Published public private(set) var isDemoEnabled: Bool = false
     @Published public private(set) var padLEDColors: [Color] = Array(repeating: .gray, count: 8)
+    @Published public var miniLabConsole = MiniLabConsoleState()
+    @Published public private(set) var ceilingOverviewRGB: [UInt8] = Array(
+        repeating: 0,
+        count: NightEngineBridge.ceilingOverviewByteCount
+    )
 
     @Published public var visionProStreamingEnabled: Bool = false {
         didSet {
@@ -49,7 +54,9 @@ public final class DarkNightAppState: ObservableObject {
 
     private let bootDate = Date()
     private var cameraManuallySelected = false
+    private var lastPadLEDBytes: [UInt8] = []
     private var lastSentLpd8LedSysex: [UInt8]?
+    private var transientOverviewUntilSec: Double = -1.0
     private var didCompleteShutdown = false
     private var dnvpSeq: UInt64 = 0
     private var flashSeq: UInt8 = 0
@@ -133,6 +140,7 @@ public final class DarkNightAppState: ObservableObject {
             guard let self else { return }
             if gearID == DarkNightLnxLink.minilabGearID {
                 self.engine.resetMiniLabSession()
+                self.syncPublishedEngineState(flushHardwareLeds: false)
                 let leds = self.engine.pullMiniLabLEDSysEx()
                 let probes = self.engine.miniLabProbeBurst()
                 self.lnxLink.sendFrames(gearID: gearID, frames: leds + probes, pacingMS: 8)
@@ -142,10 +150,20 @@ public final class DarkNightAppState: ObservableObject {
             }
             self.objectWillChange.send()
         }
+        lnxLink.onGearDetached = { [weak self] gearID in
+            guard let self else { return }
+            if gearID == DarkNightLnxLink.minilabGearID {
+                self.engine.resetMiniLabSession()
+                self.syncPublishedEngineState(flushHardwareLeds: false)
+            }
+            self.objectWillChange.send()
+        }
         lnxLink.onBuildQuiesceFrames = { [weak self] gearID in
             guard let self else { return [] }
             if gearID == DarkNightLnxLink.minilabGearID {
-                return self.engine.quiesceMiniLabSysEx()
+                let frames = self.engine.quiesceMiniLabSysEx()
+                self.syncPublishedEngineState(flushHardwareLeds: false)
+                return frames
             } else if gearID == DarkNightLnxLink.lpd8GearID {
                 var off = [UInt8](repeating: 0, count: 56)
                 off[0] = 0xF0; off[1] = 0x47; off[2] = 0x7F; off[3] = 0x4C
@@ -156,32 +174,7 @@ public final class DarkNightAppState: ObservableObject {
         }
         lnxLink.onRawMIDI = { [weak self] gearKind, bytes in
             guard let self else { return }
-            let outcome = self.engine.ingestGearMIDI(
-                gearKind: gearKind,
-                bytes: bytes,
-                nowSec: self.elapsedSec()
-            )
-            if outcome.cameraSelected {
-                self.cameraManuallySelected = true
-            }
-            if outcome.surfaceChanged || outcome.patternChanged {
-                self.syncPublishedEngineState(flushHardwareLeds: !outcome.reprobeMiniLab)
-                if outcome.surfaceChanged {
-                    self.fieldLink.publishVisionStateChanged()
-                }
-            }
-            if outcome.cueTriggered {
-                self.fieldLink.sendCue("drop")
-            }
-            if outcome.reprobeMiniLab {
-                let leds = self.engine.pullMiniLabLEDSysEx()
-                let probes = self.engine.miniLabProbeBurst()
-                self.lnxLink.sendFrames(
-                    gearID: DarkNightLnxLink.minilabGearID,
-                    frames: leds + probes,
-                    pacingMS: 8
-                )
-            }
+            self.processGearMIDIPacket(gearKind: gearKind, bytes: bytes)
         }
         lnxLink.onKnobInput = { [weak self] knob1Based, norm in
             self?.setKnob(knob1Based, value: norm)
@@ -232,16 +225,27 @@ public final class DarkNightAppState: ObservableObject {
         }
         fieldLink.onSoundOrPulseChanged = { [weak self] snapshot in
             guard let self else { return }
+            let now = self.elapsedSec()
             self.engine.setFieldResonance(
                 snapshot: snapshot,
                 connected: self.fieldLink.connected,
-                nowSec: self.elapsedSec()
+                nowSec: now
             )
+            if self.shell.workspaceStage == .compose {
+                self.engine.advanceFrame(nowSec: now)
+                self.ceilingOverviewRGB = self.engine.ceilingOverviewRGB112()
+            }
             self.objectWillChange.send()
         }
         fieldLink.onExternalCue = { [weak self] cue in
             guard let self else { return }
-            self.engine.triggerFieldCue(kind: cue.kind, nowSec: self.elapsedSec())
+            let now = self.elapsedSec()
+            self.armTransientOverviewWindow(nowSec: now)
+            self.engine.triggerFieldCue(kind: cue.kind, nowSec: now)
+            if self.shell.workspaceStage == .compose {
+                self.engine.advanceFrame(nowSec: now)
+                self.ceilingOverviewRGB = self.engine.ceilingOverviewRGB112()
+            }
             self.appendLog("field: received Cue #\(cue.seq) '\(cue.kind)' from \(cue.label ?? "peer")")
             self.objectWillChange.send()
         }
@@ -264,7 +268,11 @@ public final class DarkNightAppState: ObservableObject {
                     released: true
                 )
             }
-            _ = self.engine.applyVisionLight(light, nowSec: self.elapsedSec())
+            let now = self.elapsedSec()
+            if light.released {
+                self.armTransientOverviewWindow(nowSec: now)
+            }
+            _ = self.engine.applyVisionLight(light, nowSec: now)
             self.syncPublishedEngineState()
             self.appendLog("field: followed external vision.light (blackout=\(light.blackout), released=\(light.released))")
             return self.engine.outboundVisionState()
@@ -321,18 +329,25 @@ public final class DarkNightAppState: ObservableObject {
 
     public func triggerFlash() {
         flashSeq &+= 1
-        engine.triggerFlash(nowSec: elapsedSec())
+        let now = elapsedSec()
+        armTransientOverviewWindow(nowSec: now)
+        engine.triggerFlash(nowSec: now)
         syncPublishedEngineState()
     }
 
     public func releaseOverrides() {
-        engine.releaseOverrides(nowSec: elapsedSec())
+        let now = elapsedSec()
+        armTransientOverviewWindow(nowSec: now)
+        engine.releaseOverrides(nowSec: now)
         syncPublishedEngineState()
         fieldLink.publishVisionStateChanged()
     }
 
     public func sendCue(_ kind: String) {
-        engine.triggerFieldCue(kind: kind, nowSec: elapsedSec())
+        let now = elapsedSec()
+        armTransientOverviewWindow(nowSec: now)
+        engine.triggerFieldCue(kind: kind, nowSec: now)
+        syncPublishedEngineState()
         fieldLink.sendCue(kind)
     }
 
@@ -393,6 +408,30 @@ public final class DarkNightAppState: ObservableObject {
         return engine.fillCameraBuffers(aspect: aspect)
     }
 
+    /// `Compose` ステージ表示中の空間俯瞰時間進行（Flash / Cue / ReleaseOverrides 0.35s 減衰・動的共鳴・Demo / Story 進行）。
+    public func tickComposeOverview(atSec: Double? = nil) {
+        let now = atSec ?? elapsedSec()
+        engine.setFieldResonance(snapshot: fieldLink.ssot, connected: fieldLink.connected, nowSec: now)
+        engine.advanceFrame(nowSec: now)
+        syncPublishedEngineState(advanceComposeFrame: false)
+    }
+
+    /// 20Hz タイマー用エントリ: 静止待機中（Story OFF・Demo OFF・Field 音楽信号なし・Flash/Cue/Release 減衰完了後）は
+    /// FFI 呼び出しも `@Published` 更新も一切行わず、ウィンドウ再評価を 0 回に保つ。
+    public func tickComposeOverviewIfActive(nowSec: Double? = nil) {
+        let now = nowSec ?? elapsedSec()
+        let hasLiveFieldMusic = fieldLink.connected && fieldLink.ssot.hasMusicalSignal
+        let hasVisibleMotion = isDemoEnabled || hasLiveFieldMusic || now <= transientOverviewUntilSec
+        guard isStoryPlaying || (!isBlackout && hasVisibleMotion) else {
+            return
+        }
+        tickComposeOverview(atSec: now)
+    }
+
+    private func armTransientOverviewWindow(nowSec: Double, durationSec: Double = 2.5) {
+        transientOverviewUntilSec = max(transientOverviewUntilSec, nowSec + durationSec)
+    }
+
     public func makeComposeFlowInput() -> ComposeFlowInput {
         ComposeFlowInput(
             ceilingPct: Int((knobValues[0] * 100.0).rounded()),
@@ -411,7 +450,14 @@ public final class DarkNightAppState: ObservableObject {
         )
     }
 
-    private func syncPublishedEngineState(flushHardwareLeds: Bool = true) {
+    private func syncPublishedEngineState(flushHardwareLeds: Bool = true, advanceComposeFrame: Bool = true) {
+        let stageHasMetalLoop = (shell.workspaceStage == .play || shell.workspaceStage == .edit)
+        if advanceComposeFrame, !stageHasMetalLoop {
+            let now = elapsedSec()
+            engine.setFieldResonance(snapshot: fieldLink.ssot, connected: fieldLink.connected, nowSec: now)
+            engine.advanceFrame(nowSec: now)
+        }
+
         var nextVals = [Double](repeating: 0, count: 8)
         var nextOver = [Bool](repeating: false, count: 8)
         for i in 0..<8 {
@@ -441,17 +487,151 @@ public final class DarkNightAppState: ObservableObject {
         if isDemoEnabled != dm { isDemoEnabled = dm }
 
         let ledBytes = engine.padLEDBytes()
-        var colors: [Color] = []
-        colors.reserveCapacity(8)
-        for p in 0..<8 {
-            let r = Double(ledBytes[p * 3]) / 255.0
-            let g = Double(ledBytes[p * 3 + 1]) / 255.0
-            let b = Double(ledBytes[p * 3 + 2]) / 255.0
-            colors.append(Color(red: r, green: g, blue: b))
+        if ledBytes != lastPadLEDBytes {
+            lastPadLEDBytes = ledBytes
+            var colors: [Color] = []
+            colors.reserveCapacity(8)
+            for p in 0..<8 {
+                let r = Double(ledBytes[p * 3]) / 255.0
+                let g = Double(ledBytes[p * 3 + 1]) / 255.0
+                let b = Double(ledBytes[p * 3 + 2]) / 255.0
+                colors.append(Color(red: r, green: g, blue: b))
+            }
+            padLEDColors = colors
         }
-        padLEDColors = colors
+
+        let nextOverview = engine.ceilingOverviewRGB112()
+        if ceilingOverviewRGB != nextOverview {
+            ceilingOverviewRGB = nextOverview
+        }
+        syncMiniLabConsoleTelemetry()
         if flushHardwareLeds {
             syncHardwareGearLEDs()
+        }
+    }
+
+    private func syncMiniLabConsoleTelemetry() {
+        var next = miniLabConsole
+        next.applyEngineTelemetry(engine.miniLabTelemetry())
+        if miniLabConsole != next {
+            miniLabConsole = next
+        }
+    }
+
+    // MARK: - Arturia MiniLab mkII Virtual & Hardware Unified Controls
+
+    public func processGearMIDIPacket(gearKind: NightEngineBridge.GearKind, bytes: [UInt8]) {
+        let now = elapsedSec()
+        let outcome = engine.ingestGearMIDI(
+            gearKind: gearKind,
+            bytes: bytes,
+            nowSec: now
+        )
+        if outcome.cameraSelected {
+            cameraManuallySelected = true
+        }
+        if outcome.surfaceChanged || outcome.cueTriggered {
+            // KeyOn Flash / Pitch Flash / ReleaseOverrides / Cue の減衰を Compose 俯瞰で滑らかに追従させる
+            armTransientOverviewWindow(nowSec: now)
+        }
+        if outcome.surfaceChanged || outcome.patternChanged {
+            syncPublishedEngineState(flushHardwareLeds: !outcome.reprobeMiniLab)
+            if outcome.surfaceChanged {
+                fieldLink.publishVisionStateChanged()
+            }
+        } else {
+            // KeyOff や微小なテレメトリ変化もコンソール表示へ反映
+            syncMiniLabConsoleTelemetry()
+        }
+        if outcome.cueTriggered {
+            fieldLink.sendCue("drop")
+        }
+        if outcome.reprobeMiniLab {
+            let leds = engine.pullMiniLabLEDSysEx()
+            let probes = engine.miniLabProbeBurst()
+            lnxLink.sendFrames(
+                gearID: DarkNightLnxLink.minilabGearID,
+                frames: leds + probes,
+                pacingMS: 8
+            )
+        }
+    }
+
+    public func pressVirtualMiniLabKey(_ midiNote: UInt8, velocity: UInt8 = 108) {
+        // 仮想操作は物理 MIDI パーサー (MiniLabVm.decode_packet) を経由せず、正規化イベント層 (Cushion ②) へ直接合流させる
+        let now = elapsedSec()
+        armTransientOverviewWindow(nowSec: now)
+        engine.setVirtualKey(note: midiNote, velocity: max(velocity & 0x7F, 1), pressed: true, nowSec: now)
+        syncPublishedEngineState()
+        fieldLink.publishVisionStateChanged()
+    }
+
+    public func releaseVirtualMiniLabKey(_ midiNote: UInt8) {
+        engine.setVirtualKey(note: midiNote, velocity: 0, pressed: false, nowSec: elapsedSec())
+        syncMiniLabConsoleTelemetry()
+    }
+
+    public func setVirtualPitchBend(_ bipolar: Double) {
+        let now = elapsedSec()
+        let clamped = min(max(bipolar, -1.0), 1.0)
+        if abs(clamped) > 0.88 {
+            armTransientOverviewWindow(nowSec: now)
+        }
+        engine.setVirtualPitchBend(clamped, nowSec: now)
+        syncPublishedEngineState()
+    }
+
+    public func setVirtualModStrip(_ unit: Double) {
+        engine.setVirtualModStrip(unit, nowSec: elapsedSec())
+        syncPublishedEngineState()
+        fieldLink.publishVisionStateChanged()
+    }
+
+    public func nudgeMiniLabEncoder(index0Based: Int, deltaTicks: Int) {
+        guard deltaTicks != 0, (0..<16).contains(index0Based) else { return }
+        let targetKnob1Based: Int
+        let stepPerTick: Double
+        if index0Based < 8 {
+            if miniLabConsole.shiftHeld, index0Based == 0 {
+                targetKnob1Based = 8
+            } else {
+                targetKnob1Based = index0Based + 1
+            }
+            stepPerTick = 0.015
+        } else {
+            if miniLabConsole.shiftHeld, index0Based == 8 {
+                targetKnob1Based = 7
+                stepPerTick = 0.015
+            } else {
+                targetKnob1Based = (index0Based - 8) + 1
+                stepPerTick = 0.005
+            }
+        }
+        let current = engine.effectiveKnob(targetKnob1Based)
+        setKnob(targetKnob1Based, value: current + Double(deltaTicks) * stepPerTick)
+    }
+
+    public func triggerMiniLabEncoderPush(index0Based: Int) {
+        switch index0Based {
+        case 0: releaseOverrides()
+        case 8: stepPattern(delta: 1)
+        default: break
+        }
+    }
+
+    public func triggerMiniLabPad(slot0To7: Int) {
+        guard (0..<8).contains(slot0To7) else { return }
+        if miniLabConsole.padBank2Active {
+            selectPattern(slot0To7)
+        } else {
+            switch slot0To7 {
+            case 0...3: selectCameraIndex(slot0To7)
+            case 4: toggleBlackout()
+            case 5: triggerFlash()
+            case 6: sendCue("drop")
+            case 7: releaseOverrides()
+            default: break
+            }
         }
     }
 

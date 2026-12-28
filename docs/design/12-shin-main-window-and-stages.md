@@ -50,7 +50,7 @@ flowchart TB
   - `Compose`: `leftPeekOpen = false`, `rightPeekOpen = true`, `rightTab = .inspector`（ノードをクリックすると右インスペクタで即調整できる）。
   - `Play`: `leftPeekOpen = false`, `rightPeekOpen = false`, `isPerformanceLocked = true`（3D バンカーを画面いっぱいに広げ、テキスト入力フォーカス奪取を禁止）。
   - `Mix` / `Edit` / `Produce`: 各シーンの専用目次 L-Peek と連動。
-- `downEdge` は今回の Non-goal に従い `EmptyView`（0pt 畳み）とし、`center` の縦空間を最大化する。
+- `downEdge`（`downEdgeSpan: .center`）には spec 13 Slice 2（案β、`docs/design/13-minilab-gear-vm.md`）に基づき **Arturia MiniLab mkII (Black Edition) コンソールドック**（`MiniLabStageDockView`、25鍵のワンクリック折りたたみ ＆ ドック最小化トグル付き）を統合し、`Compose` 中央上部には 112 灯天井リグ空間俯瞰ストリップ（`ComposeSpatialOverviewBar`）を配置する。
 
 ### 2. 構図 X `Compose` 直交 Node Flow (`ComposeFlowLayoutMath.swift` & `FlowCableRouter.swift`)
 - すべてのカード原点・寸法は **8pt 格子** 上で純粋関数として導出し、手動ドラッグ自由配置は持たない（同じ状態からは常に同じ美しい図面になる）。

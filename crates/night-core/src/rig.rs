@@ -10,6 +10,10 @@ use crate::uniforms::{BunkerGpuUniforms, derive_bunker_uniforms, kelvin_to_linea
 pub const MAX_GRID_CELLS: usize = 168;
 pub const CUSTOM_PARAM_COUNT: usize = 24;
 pub const RIG_GPU_BUFFER_BYTES: usize = 2816;
+pub const CEILING_OVERVIEW_ROWS: usize = 14;
+pub const CEILING_OVERVIEW_COLS: usize = 8;
+pub const CEILING_OVERVIEW_CELLS: usize = CEILING_OVERVIEW_ROWS * CEILING_OVERVIEW_COLS;
+pub const CEILING_OVERVIEW_RGB_BYTES: usize = CEILING_OVERVIEW_CELLS * 3;
 
 /// Slang `ConstantBuffer<BunkerRigBuffer>` (`[[buffer(1)]]`) と 1:1 対応する 2,816-byte (`[f32; 4]` × 176) 構造体。
 /// Metal の `setFragmentBytes` インライン上限 (`4,096 bytes`) に収まるためヒープ確保・MTLBuffer 管理不要。
@@ -320,4 +324,137 @@ impl SceneRigState {
 
         (u, rig_buf)
     }
+}
+
+fn hdr_linear_to_srgb_u8(linear: f32) -> u8 {
+    if !linear.is_finite() || linear <= 1e-4 {
+        return 0;
+    }
+    let compressed = linear / (3.2 + linear);
+    let srgb = compressed.clamp(0.0, 1.0).powf(1.0 / 2.2);
+    (srgb * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+fn shader_pcg_hash(v: u32) -> u32 {
+    let state = v.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
+    let shift = (state >> 28).wrapping_add(4);
+    let word = ((state >> shift) ^ state).wrapping_mul(277_803_737);
+    (word >> 22) ^ word
+}
+
+fn shader_hash01(a: u32, b: u32, seed: u32) -> f32 {
+    let h = shader_pcg_hash(
+        a.wrapping_mul(374_761_393)
+            .wrapping_add(b.wrapping_mul(668_265_263))
+            .wrapping_add(seed.wrapping_mul(2_246_822_519)),
+    );
+    ((h & 0x00ff_ffff) as f32) / ((0x0100_0000_u32) as f32)
+}
+
+fn shader_smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// 案β `Compose` 上部の空間俯瞰ストリップ向けに、`shaders/bunker_scene.slang` (`evalCeilingGrid`) と同じ合成式で
+/// `14 × 8 = 112` 天井リグのトーンマップ済み sRGB (`[u8; 336]`) を純粋導出する。
+pub fn derive_ceiling_overview_srgb_112(
+    blueprint: &SpaceBlueprint,
+    surface: &ControlSurfaceState,
+    rig: &SceneRigState,
+    resonance: &ResonanceInput,
+) -> [u8; CEILING_OVERVIEW_RGB_BYTES] {
+    if surface.blackout {
+        return [0u8; CEILING_OVERVIEW_RGB_BYTES];
+    }
+    let (u, rig_buf) = rig.to_gpu_buffers(blueprint, surface, resonance, 16.0 / 9.0);
+    let dimmer = clean_f32(u.tint_and_dimmer[3], 0.0, 0.0, 1.0);
+    if dimmer <= 1e-4 {
+        return [0u8; CEILING_OVERVIEW_RGB_BYTES];
+    }
+
+    let tint = [
+        clean_f32(u.tint_and_dimmer[0], 1.0, 0.2, 2.0),
+        clean_f32(u.tint_and_dimmer[1], 1.0, 0.2, 2.0),
+        clean_f32(u.tint_and_dimmer[2], 1.0, 0.2, 2.0),
+    ];
+    // NOTE: u.light_controls[0] (`main_hdr`) と u.light_controls[1] (`accent_hdr`) は
+    // `derive_bunker_uniforms` / `to_gpu_buffers` 側で既に `master_dimmer` 適用済みのため二重乗算しない。
+    let main_hdr = clean_f32(u.light_controls[0], 0.0, 0.0, 32.0);
+    let accent_hdr = clean_f32(u.light_controls[1], 0.0, 0.0, 32.0);
+    let density = clean_f32(u.light_controls[2], 0.0, 0.0, 1.0);
+    let accent_ratio = clean_f32(u.light_controls[3], 0.0, 0.0, 1.0);
+    let cell_mode = clean_f32(rig_buf.rig_meta[3], 0.0, 0.0, 1.0);
+    let seed = clean_f32(u.grid_params[3], 0.0, 0.0, 4_294_967_000.0) as u32;
+    let elapsed_sec = clean_f32(u.cam_up_time[3], 0.0, -1_000_000.0, 1_000_000.0);
+    let cols_f = CEILING_OVERVIEW_COLS as f32;
+
+    let mut out = [0u8; CEILING_OVERVIEW_RGB_BYTES];
+    for (idx, &cell) in rig_buf
+        .grid_cells
+        .iter()
+        .enumerate()
+        .take(CEILING_OVERVIEW_CELLS)
+    {
+        let row = (idx / CEILING_OVERVIEW_COLS) as u32;
+        let col = (idx % CEILING_OVERVIEW_COLS) as u32;
+
+        let h_active = shader_hash01(col + 11, row + 29, seed ^ 0x9e37);
+        let center_weight = 1.0 - (((col as f32 + 0.5) / cols_f) * 2.0 - 1.0).abs() * 0.35;
+        let active_threshold = density * (0.75 + 0.25 * center_weight);
+
+        let proc_rgb = if h_active > active_threshold {
+            [0.004 * dimmer, 0.005 * dimmer, 0.008 * dimmer]
+        } else {
+            let h_role = shader_hash01(col, row, seed);
+            let h_sub = shader_hash01(col + 101, row + 211, seed.wrapping_add(7));
+            let h_var = shader_hash01(col + 313, row + 419, seed.wrapping_add(19));
+
+            if h_role < accent_ratio {
+                let acc = if h_sub < 0.38 {
+                    u.accent_color_0
+                } else if h_sub < 0.74 {
+                    u.accent_color_1
+                } else {
+                    u.accent_color_2
+                };
+                let pulse = 0.94 + 0.06 * (elapsed_sec * 1.7 + h_var * std::f32::consts::TAU).sin();
+                [
+                    acc[0] * accent_hdr * pulse,
+                    acc[1] * accent_hdr * pulse,
+                    acc[2] * accent_hdr * pulse,
+                ]
+            } else {
+                let tone_mix = shader_smoothstep(0.20, 0.80, h_sub);
+                let variation = 0.90 + 0.20 * h_var;
+                [
+                    (u.main_color_0[0] * (1.0 - tone_mix) + u.main_color_1[0] * tone_mix)
+                        * main_hdr
+                        * variation,
+                    (u.main_color_0[1] * (1.0 - tone_mix) + u.main_color_1[1] * tone_mix)
+                        * main_hdr
+                        * variation,
+                    (u.main_color_0[2] * (1.0 - tone_mix) + u.main_color_1[2] * tone_mix)
+                        * main_hdr
+                        * variation,
+                ]
+            }
+        };
+
+        // Exact shaders/bunker_scene.slang:155-163 blend:
+        // panelLinear = lerp(proceduralLinear * (1.0 - globalCellMode), cell.xyz, clamp(cell.w, 0, 1))
+        let cell_mix = clean_f32(cell[3], 0.0, 0.0, 1.0);
+        let base_r = proc_rgb[0] * (1.0 - cell_mode);
+        let base_g = proc_rgb[1] * (1.0 - cell_mode);
+        let base_b = proc_rgb[2] * (1.0 - cell_mode);
+        let lin_r = (base_r * (1.0 - cell_mix) + cell[0] * cell_mix) * tint[0];
+        let lin_g = (base_g * (1.0 - cell_mix) + cell[1] * cell_mix) * tint[1];
+        let lin_b = (base_b * (1.0 - cell_mix) + cell[2] * cell_mix) * tint[2];
+
+        let base = idx * 3;
+        out[base] = hdr_linear_to_srgb_u8(lin_r);
+        out[base + 1] = hdr_linear_to_srgb_u8(lin_g);
+        out[base + 2] = hdr_linear_to_srgb_u8(lin_b);
+    }
+    out
 }
