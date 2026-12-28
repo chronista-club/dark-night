@@ -5,9 +5,12 @@ use std::slice;
 
 use night_core::{
     BunkerGpuUniforms, BunkerRigGpuBuffer, ControlSurfaceState, DNVP_PACKET_BYTES, DnvpPacket,
-    EyeViewPose, FieldLightDirective, FieldVisionDirective, Lpd8Knob, Lpd8Pad,
-    RIG_GPU_BUFFER_BYTES, ResonanceInput, SceneRigState, SpaceBlueprint, StoryPlayer, StorySpec,
-    TimeUs, apply_vision_directive, resolve_effective_resonance,
+    EyeViewPose, FieldLightDirective, FieldVisionDirective, GearControlEvent, Lpd8InputEvent,
+    Lpd8Knob, Lpd8MidiMapper, Lpd8Pad, MiniLabVm, RIG_GPU_BUFFER_BYTES, ResonanceInput,
+    SceneRigState, SpaceBlueprint, SpacePatchOutcome, StoryPlayer, StorySpec, TimeUs,
+    apply_gear_event_to_surface, apply_lpd8_event_to_surface, apply_vision_directive,
+    derive_logical_pad_colors, derive_minilab_pad_colors, encode_lpd8_led_sysex,
+    resolve_effective_resonance,
 };
 use night_script::PatternBank;
 
@@ -67,6 +70,8 @@ pub struct NightVisionEngine {
     surface: ControlSurfaceState,
     pattern_bank: PatternBank,
     story_player: StoryPlayer,
+    minilab_vm: MiniLabVm,
+    lpd8_mapper: Lpd8MidiMapper,
     demo_enabled: bool,
     exposure_scale: f32,
     last_cue: Option<(String, TimeUs)>,
@@ -156,6 +161,8 @@ impl NightVisionEngine {
             surface,
             pattern_bank,
             story_player,
+            minilab_vm: MiniLabVm::new(),
+            lpd8_mapper: Lpd8MidiMapper::new(),
             demo_enabled,
             exposure_scale,
             last_cue: None,
@@ -922,4 +929,210 @@ pub unsafe extern "C" fn night_engine_encode_dnvp(
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_dnvp, DNVP_PACKET_BYTES);
     }
     DNVP_PACKET_BYTES
+}
+
+pub const NIGHT_GEAR_OUTCOME_SURFACE_CHANGED: u32 = 1 << 0;
+pub const NIGHT_GEAR_OUTCOME_CUE_TRIGGERED: u32 = 1 << 1;
+pub const NIGHT_GEAR_OUTCOME_PATTERN_CHANGED: u32 = 1 << 2;
+pub const NIGHT_GEAR_OUTCOME_CAMERA_SELECTED: u32 = 1 << 3;
+pub const NIGHT_GEAR_OUTCOME_REPROBE_MINILAB: u32 = 1 << 4;
+
+unsafe fn pack_length_prefixed_frames<const N: usize>(
+    frames: &[[u8; N]],
+    out_bytes: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out_bytes.is_null() || frames.is_empty() {
+        return 0;
+    }
+    let total = frames.len().saturating_mul(1 + N);
+    if total > out_cap {
+        return 0;
+    }
+    let mut cursor = 0usize;
+    for frame in frames {
+        unsafe {
+            *out_bytes.add(cursor) = N as u8;
+            std::ptr::copy_nonoverlapping(frame.as_ptr(), out_bytes.add(cursor + 1), N);
+        }
+        cursor += 1 + N;
+    }
+    cursor
+}
+
+/// # Safety
+/// `engine` must be null or a valid mutable pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_minilab_reset_session(engine: *mut NightVisionEngine) {
+    let Some(eng) = (unsafe { engine.as_mut() }) else {
+        return;
+    };
+    let _ = eng.minilab_vm.reset_session();
+}
+
+/// # Safety
+/// `engine` and `out_bytes` (`>= out_cap` writable bytes) must be valid non-null pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_minilab_write_probe_burst(
+    engine: *const NightVisionEngine,
+    out_bytes: *mut u8,
+    out_cap: usize,
+) -> usize {
+    let Some(eng) = (unsafe { engine.as_ref() }) else {
+        return 0;
+    };
+    let frames = eng.minilab_vm.build_working_memory_probe_sysex();
+    unsafe { pack_length_prefixed_frames(&frames, out_bytes, out_cap) }
+}
+
+/// # Safety
+/// `engine` and `out_bytes` (`>= out_cap` writable bytes) must be valid non-null pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_minilab_pull_led_sysex(
+    engine: *mut NightVisionEngine,
+    out_bytes: *mut u8,
+    out_cap: usize,
+) -> usize {
+    let Some(eng) = (unsafe { engine.as_mut() }) else {
+        return 0;
+    };
+    let desired = derive_minilab_pad_colors(
+        &eng.surface,
+        eng.pattern_bank.active_index(),
+        eng.pattern_bank.len(),
+    );
+    let frames = eng.minilab_vm.sync_pad_leds(&desired);
+    unsafe { pack_length_prefixed_frames(&frames, out_bytes, out_cap) }
+}
+
+/// # Safety
+/// `engine` and `out_bytes` (`>= out_cap` writable bytes) must be valid non-null pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_minilab_quiesce(
+    engine: *mut NightVisionEngine,
+    out_bytes: *mut u8,
+    out_cap: usize,
+) -> usize {
+    let Some(eng) = (unsafe { engine.as_mut() }) else {
+        return 0;
+    };
+    let (_events, off_frames) = eng.minilab_vm.quiesce();
+    unsafe { pack_length_prefixed_frames(&off_frames, out_bytes, out_cap) }
+}
+
+/// # Safety
+/// `engine` and `out_56` (`>= 56` writable bytes) must be valid non-null pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_lpd8_build_led_sysex(
+    engine: *const NightVisionEngine,
+    out_56: *mut u8,
+) -> bool {
+    if engine.is_null() || out_56.is_null() {
+        return false;
+    }
+    let eng = unsafe { &*engine };
+    let logical = derive_logical_pad_colors(&eng.surface);
+    let sysex = encode_lpd8_led_sysex(&logical);
+    unsafe {
+        std::ptr::copy_nonoverlapping(sysex.as_ptr(), out_56, 56);
+    }
+    true
+}
+
+fn apply_patch_outcome(
+    eng: &mut NightVisionEngine,
+    outcome: SpacePatchOutcome,
+    now_us: TimeUs,
+) -> u32 {
+    match outcome {
+        SpacePatchOutcome::NoOp => 0,
+        SpacePatchOutcome::SurfaceChanged => NIGHT_GEAR_OUTCOME_SURFACE_CHANGED,
+        SpacePatchOutcome::CueTriggered => {
+            eng.last_cue = Some(("drop".to_string(), now_us));
+            NIGHT_GEAR_OUTCOME_SURFACE_CHANGED | NIGHT_GEAR_OUTCOME_CUE_TRIGGERED
+        }
+        SpacePatchOutcome::SelectPattern(idx) => {
+            if idx < eng.pattern_bank.len() {
+                let _ = eng.pattern_bank.select_index(Some(idx));
+                NIGHT_GEAR_OUTCOME_PATTERN_CHANGED
+            } else {
+                0
+            }
+        }
+        SpacePatchOutcome::StepPattern(delta) => {
+            let count = eng.pattern_bank.len() as i32;
+            if count > 0 {
+                let cur = eng
+                    .pattern_bank
+                    .active_index()
+                    .map(|i| i as i32)
+                    .unwrap_or(0);
+                let next = (cur + delta).rem_euclid(count) as usize;
+                let _ = eng.pattern_bank.select_index(Some(next));
+                NIGHT_GEAR_OUTCOME_PATTERN_CHANGED
+            } else {
+                0
+            }
+        }
+    }
+}
+
+/// # Safety
+/// `engine` must be valid, and `bytes` must reference `len` readable bytes when `len > 0`.
+/// `gear_kind`: `0` = AKAI LPD8 mk2, `1` = Arturia MiniLab mkII.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_ingest_gear_midi(
+    engine: *mut NightVisionEngine,
+    gear_kind: i32,
+    bytes: *const u8,
+    len: usize,
+    now_sec: f64,
+) -> u32 {
+    if engine.is_null() || len == 0 || bytes.is_null() {
+        return 0;
+    }
+    let eng = unsafe { &mut *engine };
+    let raw = unsafe { slice::from_raw_parts(bytes, len) };
+    let now_us = sec_to_time_us(now_sec);
+    let mut mask = 0u32;
+
+    match gear_kind {
+        1 => {
+            let events = eng.minilab_vm.decode_packet(raw);
+            for ev in events {
+                if matches!(
+                    ev,
+                    GearControlEvent::PadPress {
+                        index: 0..=3,
+                        velocity
+                    } if velocity > 0
+                ) {
+                    mask |= NIGHT_GEAR_OUTCOME_CAMERA_SELECTED;
+                }
+                let out = apply_gear_event_to_surface(&mut eng.surface, ev, now_us);
+                mask |= apply_patch_outcome(eng, out, now_us);
+            }
+            if eng.minilab_vm.take_reprobe_needed() {
+                mask |= NIGHT_GEAR_OUTCOME_REPROBE_MINILAB;
+            }
+        }
+        0 => {
+            let events = eng.lpd8_mapper.decode_packet(raw);
+            for ev in events {
+                if matches!(
+                    ev,
+                    Lpd8InputEvent::Pad(
+                        Lpd8Pad::Camera1 | Lpd8Pad::Camera2 | Lpd8Pad::Camera3 | Lpd8Pad::Camera4
+                    )
+                ) {
+                    mask |= NIGHT_GEAR_OUTCOME_CAMERA_SELECTED;
+                }
+                let out = apply_lpd8_event_to_surface(&mut eng.surface, ev, now_us);
+                mask |= apply_patch_outcome(eng, out, now_us);
+            }
+        }
+        _ => {}
+    }
+
+    mask
 }

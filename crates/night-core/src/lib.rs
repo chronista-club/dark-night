@@ -3,11 +3,13 @@
 
 pub mod blueprint;
 pub mod burst_resonance;
+pub mod control_patch;
 pub mod demo;
 pub mod eval;
 pub mod field_resonance;
 pub mod locale;
 pub mod lpd8_midi;
+pub mod minilab_vm;
 pub mod rig;
 pub mod story;
 pub mod surface;
@@ -22,6 +24,10 @@ pub use burst_resonance::{
     AUDIO_CHUNK_HEADER_LEN, BurstSlotUpdate, BurstSlotValue, BurstTempo, BurstTimeline, CUE_SLOT,
     ENERGY_SLOT, OutboundFeedItem, OutboundSurfaceTracker, PRESENCE_SLOT, PULSE_SLOT,
     TIMELINE_SLOT, TimedResonanceBuffer,
+};
+pub use control_patch::{
+    SpacePatchOutcome, apply_gear_event_to_surface, apply_lpd8_event_to_surface,
+    derive_minilab_pad_colors,
 };
 pub use demo::{
     DEMO_BPM, LiveResonanceSources, ResonanceSource, evaluate_demo_resonance,
@@ -44,6 +50,10 @@ pub use locale::{
 pub use lpd8_midi::{
     Lpd8InputEvent, Lpd8MidiMapper, Rgb8, derive_logical_pad_colors, encode_lpd8_led_sysex,
     encode_lpd8_program_get, swap_pad_rows,
+};
+pub use minilab_vm::{
+    GearControlEvent, MiniLabEncoderMode, MiniLabLedColor, MiniLabVm, encode_minilab_pad_led_sysex,
+    encode_minilab_param_get_sysex, pad_control_id, quantize_rgb_to_minilab,
 };
 pub use rig::{
     BunkerRigGpuBuffer, CUSTOM_PARAM_COUNT, MAX_GRID_CELLS, RIG_GPU_BUFFER_BYTES, SceneRigState,

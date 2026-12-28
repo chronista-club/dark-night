@@ -1,7 +1,7 @@
 # 01. Getting Started — DarkNight 起動・ライブ試奏・検証ガイド
 
 > **Status**: Active
-> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 02 (`docs/spec/02-bunker-metal-renderer.md`), spec 03 (`docs/spec/03-lnx-lpd8-bridge.md`), spec 04 (`docs/spec/04-floor-burst-resonance.md`), spec 05 (`docs/spec/05-luau-script-patterns.md`), spec 06 (`docs/spec/06-story-and-capture.md`), spec 07 (`docs/spec/07-shader-fx-and-video-export.md`), spec 10 (`docs/spec/10-standalone-demo-and-i18n.md`), spec 11 (`docs/spec/11-club-field-resonance.md`), spec 12 (`docs/spec/12-shin-main-window-and-stages.md`)
+> **Related**: spec 01 (`docs/spec/01-dark-night.md`), spec 02 (`docs/spec/02-bunker-metal-renderer.md`), spec 03 (`docs/spec/03-lnx-lpd8-bridge.md`), spec 04 (`docs/spec/04-floor-burst-resonance.md`), spec 05 (`docs/spec/05-luau-script-patterns.md`), spec 06 (`docs/spec/06-story-and-capture.md`), spec 07 (`docs/spec/07-shader-fx-and-video-export.md`), spec 10 (`docs/spec/10-standalone-demo-and-i18n.md`), spec 11 (`docs/spec/11-club-field-resonance.md`), spec 12 (`docs/spec/12-shin-main-window-and-stages.md`), spec 13 (`docs/spec/13-minilab-gear-vm.md`)
 > **対象**: `Cargo.toml`, `clubs/bunker.kdl`, `shaders/`, `crates/dark-night`, `macos/`
 
 ## Overview
@@ -13,7 +13,7 @@
 - macOS（Apple Silicon Metal 対応 GPU）
 - Rust `1.85+`（`edition = "2024"` 対応ツールチェーン）
 - Khronos Slang CLI `slangc`（`PATH` 上、または環境変数 `SLANGC` でパス指定）
-- （任意・実機コントローラ利用時）`lnx-server` 常駐環境 + `AKAI LPD8 mk2`（`lnx` の `gear "lpd8"` 経由で自動接続。物理 CoreMIDI 直読みは行わない）
+- （任意・実機コントローラ利用時）`lnx-server` 常駐環境 + **Arturia MiniLab mkII**（`lnx` の `gear "minilab"` 経由で自動接続）または **AKAI LPD8 mk2**（`gear "lpd8"` 経由。いずれも `Lnx/dark-night/<lease_token>/...` 仮想ポートと `SendMidi` のみを使用し、物理 CoreMIDI 直読みは一切行わない）
 - （任意・バンド共鳴利用時）`floor-burst server`（既定 `127.0.0.1:7880`。未起動でも単体で動作し、起動すれば自動接続して `FloorBurst:LIVE` になる）
 - （任意・Field 共鳴利用時）`club-field` の常駐 `fieldd`（既定 `[::1]:7879`、ホスト中の `~hq` 等を `presence.List` で自動検出。未起動でも単体で動作し、5 秒間隔で静かに再試行して、起動すれば自動で入場して `Field:~hq` になる）
 
@@ -116,28 +116,30 @@ field watch
 - `DarkNight` で `1`〜`4`（カメラ）・`C`（Cue）・`B`（Blackout）・`R`（Release）・`K1`〜`K4` を操作すると、`club-field` の `vision.camera` / `vision.light` / `.cue` が更新され、`Lnx Create` から `vision.camera` や `vision.light` を操作すると `DarkNight` 側のカメラ・照明もそのまま追従する。
 - `floor-burst` も同時に立てている場合は `FloorBurst:LIVE` が最優先になる（`club-field` の送出は続く）。
 
-#### 実機 LPD8 mk2 / キーボード対応表
+#### 実機 Arturia MiniLab mkII / AKAI LPD8 mk2 / キーボード対応表
 
-| LPD8 操作子 | キーボード | 効果 |
-|---|---|---|
-| 上段 4 パッド (`P1`〜`P4`) | `1` / `2` / `3` / `4` | カメラ切替（`wide` / `low-grid` / `silhouette` / `closeup`、`floor-burst` の `camera` スロットへも同期送出） |
-| 下段 `P5` | `B` | 即時暗転（Blackout）トグル（点灯色：クリムゾン） |
-| 下段 `P6` | `Space` または `F` | モメンタリ HDR 閃光（Flash）トリガー |
-| 下段 `P7` | `C` | バンド・観客へのアイコンタクト `.cue` 送出トリガー |
-| 下段 `P8` | `R` | 手動ノブ Override を時定数付きで滑らかに解除し、バンド共鳴へ戻す（Override 中アンバー点灯） |
-| `K1` ノブ | `↑` / `↓` | 天井メイン 2 色の HDR 光量 |
-| `K2` ノブ | `←` / `→` | 点灯するグリッドパネルの密度 |
-| `K3` ノブ | `[` / `]` | アクセント 3 色の出現率と輝度 |
-| `K4` ノブ | `-` / `=` | コンクリート床への天井映り込み（反射率・濡れ感） |
-| `K5` ノブ | `,` / `.` | 色温度シフト（暖色 ⇔ 寒色） |
-| `K6` / `K7` / `K8` ノブ | — | カメラ周回速度 / バンド共鳴感度 / マスターディマー |
-| — | `Tab` / `Shift+Tab` | 次の `.luau` パターンへ切替 / 前の `.luau` パターンへ切替（`0` キーでスクリプト OFF 素通し） |
-| — | `P` / `Backspace` | `story.kdl` シーケンスの再生・一時停止 / 先頭（`0.0s`）へ頭出し |
-| — | `G` | LPD8 ライブキャプチャ録音 開始 / 停止（停止時に `stories/captured_latest.kdl` へ保存して即時ロード） |
-| — | `D` | スタンドアロン `124 BPM` デモ共鳴パルス ON / OFF 切替（`preferences.kdl` に保存） |
-| — | `L` | 表示言語の無再起動ライブ切替（`English [en]` → `日本語 [ja]` → `Deutsch [de]`、`preferences.kdl` に保存） |
-| — | マウス左ドラッグ / スクロール / 右クリック | MIDI 機材無しでの直接空間造形（左ドラッグ縦＝天井輝度 `K1`・横＝アクセント `K3`、縦スクロール＝密度 `K2`・横スクロール＝色温度 `K5`、右クリック＝カメラ `1..4` 巡回） |
-| — | `Esc` | ウィンドウを終了（LPD8 LED を消灯して `lnx` セッションを切断） |
+`lnx` で `minilab` が `dark-night` にリースされると、`DarkNight.app` 上部バーの機材ピルが緑点灯の **`MiniLab`** となり、Working Memory を非破壊プローブ（本体 Flash 書き込みゼロ）したうえで全 16 パッド（Bank 1 `1–8` / Bank 2 `9–16`）の 8 色 LED がリアルタイム点灯する。
+
+| MiniLab mkII 操作子 | LPD8 操作子 | キーボード | 効果 |
+|---|---|---|---|
+| **Pad 1–4** (Bank `1-8`) | 上段 4 パッド (`P1`〜`P4`) | `1` / `2` / `3` / `4` | カメラ切替（`wide` / `crowd` / `stage` / `orbit`、`club-field` `vision.camera` 同期・選択中ホワイト点灯） |
+| **Pad 5** (Bank `1-8`) | 下段 `P5` | `B` | 即時暗転（Blackout）トグル（暗転中レッド点灯） |
+| **Pad 6** (Bank `1-8`) | 下段 `P6` | `Space` または `F` | モメンタリ HDR 閃光（Flash）トリガー |
+| **Pad 7** (Bank `1-8`) | 下段 `P7` | `C` | バンド・観客へのアイコンタクト `.cue` 送出トリガー（シアン点灯） |
+| **Pad 8** (Bank `1-8`) / **Enc 1 Push** | 下段 `P8` | `R` | 手動ノブ Override を時定数付きで滑らかに解除し共鳴へ戻す（Override 中イエロー点灯） |
+| **Pad 9–16** (`Pad 1-8/9-16` 切替時) | — | `Tab` / `Shift+Tab` | 同梱 8 個の `.luau` パターンをダイレクト選択（選択中パターン＝グリーン点灯） |
+| **Enc 9 Push** | — | `Tab` | 次の `.luau` パターンへステップ送り |
+| **Enc 1..8**（上段 8 基、Relative / Absolute 自動吸収） | `K1`〜`K8` ノブ | `↑`/`↓`, `←`/`→`, `[`/`]`, `-`/`=`, `,`/`.` | 空間コア 8 軸（天井輝度 / 点灯密度 / アクセント混色 / 床面反射・霧 / 色温度 / カメラ周回 / 共鳴感度 / マスターディマー） |
+| **Enc 9..16**（下段 8 基） | — | — | 空間コア 8 軸のファイン・トリム（Relative 設定時は上段の 1/3 ステップ微調整） |
+| **Pitch** タッチストリップ（バネ復帰） | — | — | モメンタリ・カメラ周回ワープ（端まで振り切ると空間 Flash アクセント） |
+| **Mod** タッチストリップ（位置保持） | — | — | 床面反射・ボリューメトリック霧深度の連続ホールド |
+| **25 鍵スリム鍵盤** (`Oct -` / `Oct +`) | — | — | 押鍵ベロシティと音高に応じた空間 HDR フラッシュ & アクセント色リアルタイム演奏（`Oct -2` でも ch 分離によりパッド誤発火ゼロ） |
+| — | — | `P` / `Backspace` | `story.kdl` シーケンスの再生・一時停止 / 先頭（`0.0s`）へ頭出し |
+| — | — | `G` | ライブキャプチャ録音 開始 / 停止（停止時に `stories/captured_latest.kdl` へ保存して即時ロード） |
+| — | — | `D` | スタンドアロン `124 BPM` デモ共鳴パルス ON / OFF 切替（`preferences.kdl` に保存） |
+| — | — | `L` | 表示言語の無再起動ライブ切替（`English [en]` → `日本語 [ja]` → `Deutsch [de]`） |
+| — | — | マウス操作 | 左ドラッグ縦＝天井輝度 `K1`・横＝アクセント `K3`、スクロール＝密度 `K2`・色温度 `K5`、右クリック＝カメラ巡回 |
+| — | — | `Esc` / `⌘Q` | 全パッド LED を消灯し、`lnx` リースとセッションを礼儀正しく解放して終了 |
 
 ### 2. オフスクリーン GPU PNG フレーム出力 ＆ 60fps MP4 サンプル動画書き出し
 

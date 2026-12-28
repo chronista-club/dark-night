@@ -45,8 +45,12 @@ public final class DarkNightAppState: ObservableObject {
     public let lnxLink = DarkNightLnxLink()
     public lazy var metalRenderer: BunkerMetalRenderer? = BunkerMetalRenderer()
 
+    public static weak var activeInstanceForTermination: DarkNightAppState?
+
     private let bootDate = Date()
     private var cameraManuallySelected = false
+    private var lastSentLpd8LedSysex: [UInt8]?
+    private var didCompleteShutdown = false
     private var dnvpSeq: UInt64 = 0
     private var flashSeq: UInt8 = 0
     private var udpSocketFD: Int32 = -1
@@ -85,10 +89,30 @@ public final class DarkNightAppState: ObservableObject {
     }
 
     public func start() {
+        Self.activeInstanceForTermination = self
+        didCompleteShutdown = false
         let modeDesc = fieldLink.config.pinnedTarget?.canonical ?? "auto(presence.List)"
         appendLog("boot: DarkNight ready in static Compose standby (field \(modeDesc))")
         fieldLink.start()
         lnxLink.start()
+    }
+
+    public func stop() {
+        Task {
+            await self.stopAndWait()
+        }
+    }
+
+    /// `NSApplicationDelegate.applicationShouldTerminate` から呼ばれ、全パッド LED 消灯と `lnx` / `field` 切断完了まで待機する。
+    public func stopAndWait() async {
+        guard !didCompleteShutdown else { return }
+        didCompleteShutdown = true
+        if Self.activeInstanceForTermination === self {
+            Self.activeInstanceForTermination = nil
+        }
+        async let lnxDone: Void = lnxLink.stopAndWait(timeoutMS: 350)
+        async let fieldDone: Void = fieldLink.stop()
+        _ = await (lnxDone, fieldDone)
     }
 
     public func elapsedSec() -> Double {
@@ -104,6 +128,60 @@ public final class DarkNightAppState: ObservableObject {
     private func wireLnxCallbacks() {
         lnxLink.onLog = { [weak self] msg in
             self?.appendLog(msg)
+        }
+        lnxLink.onGearAttached = { [weak self] gearID in
+            guard let self else { return }
+            if gearID == DarkNightLnxLink.minilabGearID {
+                self.engine.resetMiniLabSession()
+                let leds = self.engine.pullMiniLabLEDSysEx()
+                let probes = self.engine.miniLabProbeBurst()
+                self.lnxLink.sendFrames(gearID: gearID, frames: leds + probes, pacingMS: 8)
+            } else if gearID == DarkNightLnxLink.lpd8GearID {
+                self.lastSentLpd8LedSysex = nil
+                self.syncHardwareGearLEDs()
+            }
+            self.objectWillChange.send()
+        }
+        lnxLink.onBuildQuiesceFrames = { [weak self] gearID in
+            guard let self else { return [] }
+            if gearID == DarkNightLnxLink.minilabGearID {
+                return self.engine.quiesceMiniLabSysEx()
+            } else if gearID == DarkNightLnxLink.lpd8GearID {
+                var off = [UInt8](repeating: 0, count: 56)
+                off[0] = 0xF0; off[1] = 0x47; off[2] = 0x7F; off[3] = 0x4C
+                off[4] = 0x06; off[5] = 0x00; off[6] = 0x30; off[55] = 0xF7
+                return [off]
+            }
+            return []
+        }
+        lnxLink.onRawMIDI = { [weak self] gearKind, bytes in
+            guard let self else { return }
+            let outcome = self.engine.ingestGearMIDI(
+                gearKind: gearKind,
+                bytes: bytes,
+                nowSec: self.elapsedSec()
+            )
+            if outcome.cameraSelected {
+                self.cameraManuallySelected = true
+            }
+            if outcome.surfaceChanged || outcome.patternChanged {
+                self.syncPublishedEngineState(flushHardwareLeds: !outcome.reprobeMiniLab)
+                if outcome.surfaceChanged {
+                    self.fieldLink.publishVisionStateChanged()
+                }
+            }
+            if outcome.cueTriggered {
+                self.fieldLink.sendCue("drop")
+            }
+            if outcome.reprobeMiniLab {
+                let leds = self.engine.pullMiniLabLEDSysEx()
+                let probes = self.engine.miniLabProbeBurst()
+                self.lnxLink.sendFrames(
+                    gearID: DarkNightLnxLink.minilabGearID,
+                    frames: leds + probes,
+                    pacingMS: 8
+                )
+            }
         }
         lnxLink.onKnobInput = { [weak self] knob1Based, norm in
             self?.setKnob(knob1Based, value: norm)
@@ -333,7 +411,7 @@ public final class DarkNightAppState: ObservableObject {
         )
     }
 
-    private func syncPublishedEngineState() {
+    private func syncPublishedEngineState(flushHardwareLeds: Bool = true) {
         var nextVals = [Double](repeating: 0, count: 8)
         var nextOver = [Bool](repeating: false, count: 8)
         for i in 0..<8 {
@@ -372,6 +450,22 @@ public final class DarkNightAppState: ObservableObject {
             colors.append(Color(red: r, green: g, blue: b))
         }
         padLEDColors = colors
+        if flushHardwareLeds {
+            syncHardwareGearLEDs()
+        }
+    }
+
+    private func syncHardwareGearLEDs() {
+        if lnxLink.minilabLeased {
+            let diff = engine.pullMiniLabLEDSysEx()
+            if !diff.isEmpty {
+                lnxLink.sendFrames(gearID: DarkNightLnxLink.minilabGearID, frames: diff)
+            }
+        }
+        if lnxLink.lpd8Leased, let sysex = engine.buildLpd8LEDSysEx(), sysex != lastSentLpd8LedSysex {
+            lastSentLpd8LedSysex = sysex
+            lnxLink.sendFrames(gearID: DarkNightLnxLink.lpd8GearID, frames: [sysex])
+        }
     }
 
     private func emitDNVP() {

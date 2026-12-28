@@ -4,6 +4,7 @@
 import CoreGraphics
 import CreoUI
 import Foundation
+import LnxClient
 import Testing
 import UnisonClient
 @testable import DarkNightMacKit
@@ -410,5 +411,125 @@ struct DarkNightMacTests {
             )
         }
         #expect(swiftFileCount >= 10)
+    }
+
+    // MARK: - REQ-MLAB-001..003: Arturia MiniLab mkII Gear VM FFI & lnx 認可仮想ポート検証
+
+    @Test func reqMlab001AuthorizedPortsFilterStrictLnxPrefix() throws {
+        let json = """
+        {
+          "gear_id": "minilab",
+          "profile_id": "minilab",
+          "name": "Arturia MiniLab mkII",
+          "present": true,
+          "assignment": { "client_id": "dark-night", "revision": 3, "expected": true },
+          "phase": "active",
+          "lease": { "session_id": "sess-1", "token": "boot:20" },
+          "controls": [],
+          "native_ports": {
+            "inputs": [
+              "Arturia MiniLab mkII",
+              "Lnx/ladyland/boot:20/111 | Arturia MiniLab mkII",
+              "Lnx/dark-night/boot:19/111 | Arturia MiniLab mkII",
+              "Lnx/dark-night/boot:20/3589898850 | Arturia MiniLab mkII"
+            ],
+            "outputs": [
+              "Arturia MiniLab mkII",
+              "Lnx/dark-night/boot:20/663654761 | Arturia MiniLab mkII"
+            ]
+          }
+        }
+        """
+        let rawAndAuthorized = try JSONDecoder().decode(
+            LnxClient.GearView.self,
+            from: Data(json.utf8)
+        )
+
+        let resolved = DarkNightLnxLink.authorizedPorts(
+            in: rawAndAuthorized,
+            sessionID: "sess-1",
+            clientID: "dark-night"
+        )
+        #expect(resolved?.leaseToken == "boot:20")
+        #expect(resolved?.inputs == ["Lnx/dark-night/boot:20/3589898850 | Arturia MiniLab mkII"])
+        #expect(resolved?.output == "Lnx/dark-night/boot:20/663654761 | Arturia MiniLab mkII")
+
+        // 別セッションの lease は必ず nil
+        #expect(
+            DarkNightLnxLink.authorizedPorts(
+                in: rawAndAuthorized,
+                sessionID: "sess-other",
+                clientID: "dark-night"
+            ) == nil
+        )
+    }
+
+    @Test func reqMlab002And003MiniLabFfiVmDecodesRelativeEncodersBanksAndDiffsLedSysex() {
+        let engine = NightEngineBridge()
+        engine.resetMiniLabSession()
+
+        // 初回 Working Memory GET バーストはすべて cmd = 0x01 (非破壊 GET)
+        let probes = engine.miniLabProbeBurst()
+        #expect(probes.count > 16)
+        for frame in probes {
+            #expect(frame.first == 0xF0)
+            #expect(frame.last == 0xF7)
+            #expect(frame[6] == 0x01)
+            #expect(frame[7] == 0x00)
+        }
+
+        // 初回 LED 同期は 16 パッドすべて、直後の再呼び出しは差分 0 フレーム
+        let initialLeds = engine.pullMiniLabLEDSysEx()
+        #expect(initialLeds.count == 16)
+        #expect(engine.pullMiniLabLEDSysEx().isEmpty)
+
+        // Enc 1 (CC 112, Relative #1): 初期値 0.75 から -2 ticks (val=62) で滑らかに減少し 0.5 へジャンプしない
+        // 同時に手動 Override 発生により Pad 8 (ReleaseOverrides) LED 1 箇所だけが Yellow へ差分点灯する
+        let outRel = engine.ingestGearMIDI(gearKind: .minilab, bytes: [0xB0, 112, 62], nowSec: 1.0)
+        #expect(outRel.surfaceChanged)
+        let k1 = engine.effectiveKnob(1)
+        #expect(k1 > 0.70 && k1 < 0.75)
+        let overrideDiff = engine.pullMiniLabLEDSysEx()
+        #expect(overrideDiff.count == 1)
+        #expect(overrideDiff[0][9] == 0x77)
+        #expect(overrideDiff[0][10] == 0x05) // Yellow
+
+        // Bank 1 Pad 3 (ch 10 = 0x99, Note 38) -> Camera 3 ("stage") へ切替 & 差分 LED は旧/新カメラの 2 フレームのみ
+        let outCam = engine.ingestGearMIDI(gearKind: .minilab, bytes: [0x99, 38, 100], nowSec: 1.1)
+        #expect(outCam.surfaceChanged)
+        #expect(outCam.cameraSelected)
+        #expect(engine.activeCameraIndex == 2)
+        let camDiff = engine.pullMiniLabLEDSysEx()
+        #expect(camDiff.count == 2)
+
+        // ch 1 (0x90) の Note 38 (Oct -2 の 25鍵 D1) はカメラパッドを誤発火させない
+        let outKey = engine.ingestGearMIDI(gearKind: .minilab, bytes: [0x90, 38, 100], nowSec: 1.2)
+        #expect(!outKey.cameraSelected)
+        #expect(engine.activeCameraIndex == 2)
+
+        // Bank 2 Pad 12 (Switched CC 25) -> Luau パターン #3 をダイレクト選択
+        let outPat = engine.ingestGearMIDI(gearKind: .minilab, bytes: [0xB0, 25, 127], nowSec: 1.3)
+        #expect(outPat.patternChanged)
+        #expect(engine.activePatternIndex == 3)
+
+        // Quiesce で全 16 パッド OFF (0x00) フレームを返す
+        let offFrames = engine.quiesceMiniLabSysEx()
+        #expect(offFrames.count == 16)
+        #expect(offFrames.allSatisfy { $0.count == 12 && $0[10] == 0x00 })
+
+        // Quiesce 非経由の切断復帰 (resetMiniLabSession) でも押下中ラッチがクリアされ、再押下が即座に通る
+        _ = engine.ingestGearMIDI(gearKind: .minilab, bytes: [0xB0, 25, 127], nowSec: 1.4)
+        engine.resetMiniLabSession()
+        let outAfterReset = engine.ingestGearMIDI(gearKind: .minilab, bytes: [0xB0, 25, 127], nowSec: 1.5)
+        #expect(outAfterReset.patternChanged)
+    }
+
+    @Test @MainActor func reqMlab001AppStateStopAndWaitCompletesCleanly() async {
+        let state = DarkNightAppState(
+            fieldConfig: ClubFieldConfig(enabled: false, address: .defaultValue, target: .defaultHq)
+        )
+        await state.stopAndWait()
+        // 2 回目の呼び出しも冪等に即完了する
+        await state.stopAndWait()
     }
 }
