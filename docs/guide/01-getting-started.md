@@ -32,9 +32,11 @@
 swift test --package-path macos
 ```
 
-- **静止起動と 5 動詞ステージ（`Compose / Play / Mix / Edit / Produce`）**:
+- **静止起動と 5 動詞ステージ（`Compose / Play / Mix / Edit / Produce`）＋ 案β コンソール構成**:
   - `DarkNight.app` を開くと、**1stView = `Compose`** が **静止状態**（Story 自動再生 OFF・`Demo:124BPM` OFF）で立ち上がる。
-  - Principal 接続として常駐 `club-field`（既定 `[::1]:7879`、`presence.List` により手元 `~hq` 等へ自動追従）へ `ConnectedSlave` 入場し、Center 中央の **構図 X 直交 Node Flow キャンバス**（`Ceiling Grid` / `Floor & Fog` / `Pattern` / `Camera Rig` ──▶ `vision.{light,camera}` ──▶ `FIELD ~hq` ◀── `Ladyland` の `sound.*` 4 ステム）でリアルタイムに SSOT 状態を確認・操作できる。
+  - **上部俯瞰エリア**: `Compose` 上部に **112灯（14×8）天井リグ空間俯瞰ストリップ** が並び、現在の Luau パターン・ノブ造形・`~hq` 共鳴に応じた 112 枚のパネル色・輝度とアクティブカメラ／パターンを一目で俯瞰できる。
+  - **中央作業エリア**: Principal 接続として常駐 `club-field`（既定 `[::1]:7879`、`presence.List` により手元 `~hq` 等へ自動追従）へ `ConnectedSlave` 入場し、Center 中央の **構図 X 直交 Node Flow キャンバス**（`Ceiling Grid` / `Floor & Fog` / `Pattern` / `Camera Rig` ──▶ `vision.{light,camera}` ──▶ `FIELD ~hq` ◀── `Ladyland` の `sound.*` 4 ステム）でリアルタイムに SSOT 状態を確認・操作できる。
+  - **下部 `downEdge` ドック**: **Arturia MiniLab mkII (Black Edition 1:1 比率) メインコンソール** が配置され、実機のエンコーダ・パッド・ストリップ・25鍵と画面 UI が双方向にリアルタイム連動する（カメラは `vision.camera`、`Ceiling` / `Density` / `Accent` / `Floor`（`Mod`・25鍵アクセント含む）× `MasterDimmer` と `Blackout` / `Release` は `vision.light`、Cue は `.cue` へ双方向配信され、`Kelvin` / `Orbit`（`Pitch` 含む）/ `Resonance`・Luau パターン選択・Flash はローカル空間エンジン／112灯俯瞰と実機 16 パッド LED へ即時同期。ヘッダのピアノ鍵盤ボタンで **「25鍵フル表示 ⇔ 25鍵を畳んだスリム Deck」**、シェブロンでドック全体の最小化をワンクリック切替可能）。
   - 左 `CURail` から **`Play`**（生 Metal EDR フルステージ即興演奏・破壊的編集ロック ON）、**`Mix`**（8ch 調光フェーダー卓）、**`Edit`**（Luau パターン＆Story 試運転＋`Demo:124BPM` テスト信号トグル）、**`Produce`**（1080p PNG スチル撮影・EDR ヘッドルーム監査・Apple Vision Pro `DNVP` 送出）を切り替えられる。
 
 ### 1. Rust CLI ライブ試奏ウィンドウ・ヘッドレス書き出し（`crates/dark-night`）
@@ -126,7 +128,7 @@ field watch
 | **Pad 5** (Bank `1-8`) | 下段 `P5` | `B` | 即時暗転（Blackout）トグル（暗転中レッド点灯） |
 | **Pad 6** (Bank `1-8`) | 下段 `P6` | `Space` または `F` | モメンタリ HDR 閃光（Flash）トリガー |
 | **Pad 7** (Bank `1-8`) | 下段 `P7` | `C` | バンド・観客へのアイコンタクト `.cue` 送出トリガー（シアン点灯） |
-| **Pad 8** (Bank `1-8`) / **Enc 1 Push** | 下段 `P8` | `R` | 手動ノブ Override を時定数付きで滑らかに解除し共鳴へ戻す（Override 中イエロー点灯） |
+| **Pad 8** (Bank `1-8`) / **Enc 1 Push** | 下段 `P8` | `R` | Blackout と手動ノブ Override を時定数付きで滑らかに解除し共鳴へ戻す（Override 中イエロー点灯） |
 | **Pad 9–16** (`Pad 1-8/9-16` 切替時) | — | `Tab` / `Shift+Tab` | 同梱 8 個の `.luau` パターンをダイレクト選択（選択中パターン＝グリーン点灯） |
 | **Enc 9 Push** | — | `Tab` | 次の `.luau` パターンへステップ送り |
 | **Enc 1..8**（上段 8 基、Relative / Absolute 自動吸収） | `K1`〜`K8` ノブ | `↑`/`↓`, `←`/`→`, `[`/`]`, `-`/`=`, `,`/`.` | 空間コア 8 軸（天井輝度 / 点灯密度 / アクセント混色 / 床面反射・霧 / 色温度 / カメラ周回 / 共鳴感度 / マスターディマー） |

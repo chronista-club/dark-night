@@ -56,8 +56,9 @@ pub use minilab_vm::{
     encode_minilab_param_get_sysex, pad_control_id, quantize_rgb_to_minilab,
 };
 pub use rig::{
-    BunkerRigGpuBuffer, CUSTOM_PARAM_COUNT, MAX_GRID_CELLS, RIG_GPU_BUFFER_BYTES, SceneRigState,
-    blend_knob_channel,
+    BunkerRigGpuBuffer, CEILING_OVERVIEW_CELLS, CEILING_OVERVIEW_COLS, CEILING_OVERVIEW_RGB_BYTES,
+    CEILING_OVERVIEW_ROWS, CUSTOM_PARAM_COUNT, MAX_GRID_CELLS, RIG_GPU_BUFFER_BYTES, SceneRigState,
+    blend_knob_channel, derive_ceiling_overview_srgb_112,
 };
 pub use story::{
     StoryClip, StoryCurve, StoryError, StoryEvent, StoryEventKind, StoryPlayer, StoryRecorder,

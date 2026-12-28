@@ -20,6 +20,15 @@ typedef struct NightEyeViewC {
     float depth_proj[2];
 } NightEyeViewC;
 
+typedef struct NightMiniLabTelemetryC {
+    float pitch_bend;
+    float mod_wheel;
+    uint8_t last_pad_bank;
+    int8_t last_active_pad;
+    uint16_t bank_event_seq;
+    uint8_t active_notes_bitmap[16];
+} NightMiniLabTelemetryC;
+
 NightVisionEngine *night_engine_new(bool autoplay);
 NightVisionEngine *night_engine_new_standby(void);
 void night_engine_free(NightVisionEngine *engine);
@@ -129,6 +138,23 @@ size_t night_engine_minilab_quiesce(
     uint8_t *out_bytes,
     size_t out_cap
 );
+void night_engine_minilab_set_virtual_key(
+    NightVisionEngine *engine,
+    uint8_t note,
+    uint8_t velocity,
+    bool pressed,
+    double now_sec
+);
+void night_engine_minilab_set_virtual_pitch(
+    NightVisionEngine *engine,
+    float bipolar,
+    double now_sec
+);
+void night_engine_minilab_set_virtual_mod(
+    NightVisionEngine *engine,
+    float normalized,
+    double now_sec
+);
 bool night_engine_lpd8_build_led_sysex(
     const NightVisionEngine *engine,
     uint8_t *out_56
@@ -139,6 +165,14 @@ uint32_t night_engine_ingest_gear_midi(
     const uint8_t *bytes,
     size_t len,
     double now_sec
+);
+bool night_engine_fill_minilab_telemetry(
+    const NightVisionEngine *engine,
+    NightMiniLabTelemetryC *out_telemetry
+);
+bool night_engine_fill_ceiling_overview_rgb(
+    const NightVisionEngine *engine,
+    uint8_t *out_rgb_336
 );
 
 #ifdef __cplusplus

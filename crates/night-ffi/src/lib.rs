@@ -4,13 +4,13 @@
 use std::slice;
 
 use night_core::{
-    BunkerGpuUniforms, BunkerRigGpuBuffer, ControlSurfaceState, DNVP_PACKET_BYTES, DnvpPacket,
-    EyeViewPose, FieldLightDirective, FieldVisionDirective, GearControlEvent, Lpd8InputEvent,
-    Lpd8Knob, Lpd8MidiMapper, Lpd8Pad, MiniLabVm, RIG_GPU_BUFFER_BYTES, ResonanceInput,
-    SceneRigState, SpaceBlueprint, SpacePatchOutcome, StoryPlayer, StorySpec, TimeUs,
-    apply_gear_event_to_surface, apply_lpd8_event_to_surface, apply_vision_directive,
-    derive_logical_pad_colors, derive_minilab_pad_colors, encode_lpd8_led_sysex,
-    resolve_effective_resonance,
+    BunkerGpuUniforms, BunkerRigGpuBuffer, CEILING_OVERVIEW_RGB_BYTES, ControlSurfaceState,
+    DNVP_PACKET_BYTES, DnvpPacket, EyeViewPose, FieldLightDirective, FieldVisionDirective,
+    GearControlEvent, Lpd8InputEvent, Lpd8Knob, Lpd8MidiMapper, Lpd8Pad, MiniLabVm,
+    RIG_GPU_BUFFER_BYTES, ResonanceInput, SceneRigState, SpaceBlueprint, SpacePatchOutcome,
+    StoryPlayer, StorySpec, TimeUs, apply_gear_event_to_surface, apply_lpd8_event_to_surface,
+    apply_vision_directive, derive_ceiling_overview_srgb_112, derive_logical_pad_colors,
+    derive_minilab_pad_colors, encode_lpd8_led_sysex, resolve_effective_resonance,
 };
 use night_script::PatternBank;
 
@@ -65,12 +65,38 @@ pub struct NightEyeViewC {
     pub depth_proj: [f32; 2],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct NightMiniLabTelemetryC {
+    pub pitch_bend: f32,
+    pub mod_wheel: f32,
+    pub last_pad_bank: u8,
+    pub last_active_pad: i8,
+    pub bank_event_seq: u16,
+    pub active_notes_bitmap: [u8; 16],
+}
+
+impl Default for NightMiniLabTelemetryC {
+    fn default() -> Self {
+        Self {
+            pitch_bend: 0.0,
+            mod_wheel: 0.35,
+            last_pad_bank: 0,
+            last_active_pad: -1,
+            bank_event_seq: 0,
+            active_notes_bitmap: [0u8; 16],
+        }
+    }
+}
+
 pub struct NightVisionEngine {
     blueprint: SpaceBlueprint,
     surface: ControlSurfaceState,
     pattern_bank: PatternBank,
     story_player: StoryPlayer,
     minilab_vm: MiniLabVm,
+    minilab_telemetry: NightMiniLabTelemetryC,
+    virtual_notes_bitmap: [u8; 16],
     lpd8_mapper: Lpd8MidiMapper,
     demo_enabled: bool,
     exposure_scale: f32,
@@ -162,6 +188,8 @@ impl NightVisionEngine {
             pattern_bank,
             story_player,
             minilab_vm: MiniLabVm::new(),
+            minilab_telemetry: NightMiniLabTelemetryC::default(),
+            virtual_notes_bitmap: [0u8; 16],
             lpd8_mapper: Lpd8MidiMapper::new(),
             demo_enabled,
             exposure_scale,
@@ -188,6 +216,15 @@ impl NightVisionEngine {
 
     fn new(autoplay: bool) -> Self {
         Self::new_with_options(autoplay, true, 0.78)
+    }
+
+    fn sync_active_notes_telemetry(&mut self) {
+        let hw = self.minilab_vm.active_notes_bitmap();
+        let mut combined = [0u8; 16];
+        for i in 0..16 {
+            combined[i] = hw[i] | self.virtual_notes_bitmap[i];
+        }
+        self.minilab_telemetry.active_notes_bitmap = combined;
     }
 
     fn is_remote_live_at(&self, now_sec: f64) -> bool {
@@ -968,6 +1005,17 @@ pub unsafe extern "C" fn night_engine_minilab_reset_session(engine: *mut NightVi
         return;
     };
     let _ = eng.minilab_vm.reset_session();
+    if eng.minilab_telemetry.pitch_bend.abs() > 1e-6 {
+        let _ = apply_gear_event_to_surface(
+            &mut eng.surface,
+            GearControlEvent::PitchBend { bipolar: 0.0 },
+            TimeUs(0),
+        );
+    }
+    eng.virtual_notes_bitmap = [0u8; 16];
+    eng.minilab_telemetry.pitch_bend = 0.0;
+    eng.minilab_telemetry.last_active_pad = -1;
+    eng.sync_active_notes_telemetry();
 }
 
 /// # Safety
@@ -1017,7 +1065,100 @@ pub unsafe extern "C" fn night_engine_minilab_quiesce(
         return 0;
     };
     let (_events, off_frames) = eng.minilab_vm.quiesce();
+    if eng.minilab_telemetry.pitch_bend.abs() > 1e-6 {
+        let _ = apply_gear_event_to_surface(
+            &mut eng.surface,
+            GearControlEvent::PitchBend { bipolar: 0.0 },
+            TimeUs(0),
+        );
+    }
+    eng.virtual_notes_bitmap = [0u8; 16];
+    eng.minilab_telemetry.pitch_bend = 0.0;
+    eng.minilab_telemetry.last_active_pad = -1;
+    eng.sync_active_notes_telemetry();
     unsafe { pack_length_prefixed_frames(&off_frames, out_bytes, out_cap) }
+}
+
+/// # Safety
+/// `engine` must be null or a valid mutable pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_minilab_set_virtual_key(
+    engine: *mut NightVisionEngine,
+    note: u8,
+    velocity: u8,
+    pressed: bool,
+    now_sec: f64,
+) {
+    let Some(eng) = (unsafe { engine.as_mut() }) else {
+        return;
+    };
+    let safe_note = (note & 0x7F) as usize;
+    if pressed && velocity > 0 {
+        eng.virtual_notes_bitmap[safe_note / 8] |= 1u8 << (safe_note % 8);
+        eng.sync_active_notes_telemetry();
+        let _ = apply_gear_event_to_surface(
+            &mut eng.surface,
+            GearControlEvent::KeyOn {
+                channel: 0,
+                note: safe_note as u8,
+                velocity: (velocity & 0x7F).max(1),
+            },
+            sec_to_time_us(now_sec),
+        );
+    } else {
+        eng.virtual_notes_bitmap[safe_note / 8] &= !(1u8 << (safe_note % 8));
+        eng.sync_active_notes_telemetry();
+    }
+}
+
+/// # Safety
+/// `engine` must be null or a valid mutable pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_minilab_set_virtual_pitch(
+    engine: *mut NightVisionEngine,
+    bipolar: f32,
+    now_sec: f64,
+) {
+    let Some(eng) = (unsafe { engine.as_mut() }) else {
+        return;
+    };
+    let clamped = if bipolar.is_finite() {
+        f64::from(bipolar).clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    eng.minilab_telemetry.pitch_bend = clamped as f32;
+    let _ = apply_gear_event_to_surface(
+        &mut eng.surface,
+        GearControlEvent::PitchBend { bipolar: clamped },
+        sec_to_time_us(now_sec),
+    );
+}
+
+/// # Safety
+/// `engine` must be null or a valid mutable pointer to `NightVisionEngine`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_minilab_set_virtual_mod(
+    engine: *mut NightVisionEngine,
+    normalized: f32,
+    now_sec: f64,
+) {
+    let Some(eng) = (unsafe { engine.as_mut() }) else {
+        return;
+    };
+    let clamped = if normalized.is_finite() {
+        f64::from(normalized).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    eng.minilab_telemetry.mod_wheel = clamped as f32;
+    let _ = apply_gear_event_to_surface(
+        &mut eng.surface,
+        GearControlEvent::ModStrip {
+            normalized: clamped,
+        },
+        sec_to_time_us(now_sec),
+    );
 }
 
 /// # Safety
@@ -1100,14 +1241,30 @@ pub unsafe extern "C" fn night_engine_ingest_gear_midi(
         1 => {
             let events = eng.minilab_vm.decode_packet(raw);
             for ev in events {
-                if matches!(
-                    ev,
-                    GearControlEvent::PadPress {
-                        index: 0..=3,
-                        velocity
-                    } if velocity > 0
-                ) {
-                    mask |= NIGHT_GEAR_OUTCOME_CAMERA_SELECTED;
+                match ev {
+                    GearControlEvent::PadPress { index, velocity } if velocity > 0 => {
+                        if index <= 3 {
+                            mask |= NIGHT_GEAR_OUTCOME_CAMERA_SELECTED;
+                        }
+                        if index < 16 {
+                            eng.minilab_telemetry.last_pad_bank = if index >= 8 { 1 } else { 0 };
+                            eng.minilab_telemetry.last_active_pad = index as i8;
+                            eng.minilab_telemetry.bank_event_seq =
+                                eng.minilab_telemetry.bank_event_seq.wrapping_add(1);
+                        }
+                    }
+                    GearControlEvent::PadRelease { index } => {
+                        if eng.minilab_telemetry.last_active_pad == (index as i8) {
+                            eng.minilab_telemetry.last_active_pad = -1;
+                        }
+                    }
+                    GearControlEvent::PitchBend { bipolar } => {
+                        eng.minilab_telemetry.pitch_bend = bipolar.clamp(-1.0, 1.0) as f32;
+                    }
+                    GearControlEvent::ModStrip { normalized } => {
+                        eng.minilab_telemetry.mod_wheel = normalized.clamp(0.0, 1.0) as f32;
+                    }
+                    _ => {}
                 }
                 let out = apply_gear_event_to_surface(&mut eng.surface, ev, now_us);
                 mask |= apply_patch_outcome(eng, out, now_us);
@@ -1115,6 +1272,7 @@ pub unsafe extern "C" fn night_engine_ingest_gear_midi(
             if eng.minilab_vm.take_reprobe_needed() {
                 mask |= NIGHT_GEAR_OUTCOME_REPROBE_MINILAB;
             }
+            eng.sync_active_notes_telemetry();
         }
         0 => {
             let events = eng.lpd8_mapper.decode_packet(raw);
@@ -1135,4 +1293,44 @@ pub unsafe extern "C" fn night_engine_ingest_gear_midi(
     }
 
     mask
+}
+
+/// # Safety
+/// `engine` and `out_telemetry` must be valid non-null pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_fill_minilab_telemetry(
+    engine: *const NightVisionEngine,
+    out_telemetry: *mut NightMiniLabTelemetryC,
+) -> bool {
+    if engine.is_null() || out_telemetry.is_null() {
+        return false;
+    }
+    let eng = unsafe { &*engine };
+    unsafe {
+        *out_telemetry = eng.minilab_telemetry;
+    }
+    true
+}
+
+/// # Safety
+/// `engine` and `out_rgb_336` (`>= 336` writable bytes) must be valid non-null pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_fill_ceiling_overview_rgb(
+    engine: *const NightVisionEngine,
+    out_rgb_336: *mut u8,
+) -> bool {
+    if engine.is_null() || out_rgb_336.is_null() {
+        return false;
+    }
+    let eng = unsafe { &*engine };
+    let rgb = derive_ceiling_overview_srgb_112(
+        &eng.blueprint,
+        &eng.surface,
+        &eng.cached_rig_state,
+        &eng.cached_resonance,
+    );
+    unsafe {
+        std::ptr::copy_nonoverlapping(rgb.as_ptr(), out_rgb_336, CEILING_OVERVIEW_RGB_BYTES);
+    }
+    true
 }

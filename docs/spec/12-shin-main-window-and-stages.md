@@ -37,8 +37,8 @@
   - `crates/dark-night` CLI（`--check` / `--dump-frame` / `--record`）および `visionos/` ビルドを無傷で維持しつつ、`scripts/build-app.sh` で新 `DarkNight.app`（`--check` スモーク対応込み）をビルド・署名・配置する。
 
 ### Out of Scope (Non-goal)
-- `Compose` の上下分割（上部俯瞰エリア）および `downEdge`（下部ドック）の本格設計（後続の `downEdge` 見直しタスクで実施。今回は `downEdge` を省略し `center` を最大化する）
 - DMX 等の新規外部照明プロトコル追加
+（※ 初版で分離していた `Compose` 上部 112 灯空間俯瞰ストリップおよび `downEdge` ハードウェアコンソールドックは spec 13 Slice 2 [`mem_1CiTW5x8kkWUp2iakRwvLG`] の案βとして統合済み）
 
 ## Requirements
 
@@ -74,3 +74,4 @@
 - 2026-12-22: `REQ-WIN-005`（カラー絵文字廃止・`CreoIcon` ベクタアイコン統一）を追加（`mem_1CiFBbbFivLb24khkpd4qF`）。
 - 2026-12-22: `REQ-WIN-003` に `presence.List` 自動追従（`#hq` 自動検出・UI 動的更新）を追記（`mem_1CiGQPaCAiXNcKth2AEVGE`）。
 - 2026-12-27: Field アドレス記号を `~<name>` / `@<owner>~<name>`（`~hq`）へ改め、optional `join_token` と Room 記号 `#` 案内に対応（`mem_1CiSKWvEa1ea4Sx1Cjvf34`）。
+- 2026-12-28: 案βとして `Compose` 上部 112 灯空間俯瞰ストリップと `CUEdgeShell.downEdge` の Arturia MiniLab mkII コンソールドックを統合（spec 13 Slice 2, `mem_1CiTW5x8kkWUp2iakRwvLG`）。

@@ -88,6 +88,7 @@ pub fn apply_gear_event_to_surface(
             }
             match index {
                 0 => {
+                    surface.blackout = false;
                     surface.hit_pad(Lpd8Pad::ReleaseOverrides, at);
                     SpacePatchOutcome::SurfaceChanged
                 }
@@ -101,6 +102,9 @@ pub fn apply_gear_event_to_surface(
             }
             if (index as usize) < 8 {
                 let pad = BANK1_PADS[index as usize];
+                if pad == Lpd8Pad::ReleaseOverrides {
+                    surface.blackout = false;
+                }
                 surface.hit_pad(pad, at);
                 if pad == Lpd8Pad::SendCue {
                     SpacePatchOutcome::CueTriggered
@@ -156,6 +160,9 @@ pub fn apply_lpd8_event_to_surface(
             SpacePatchOutcome::SurfaceChanged
         }
         Lpd8InputEvent::Pad(pad) => {
+            if pad == Lpd8Pad::ReleaseOverrides {
+                surface.blackout = false;
+            }
             surface.hit_pad(pad, at);
             if pad == Lpd8Pad::SendCue {
                 SpacePatchOutcome::CueTriggered

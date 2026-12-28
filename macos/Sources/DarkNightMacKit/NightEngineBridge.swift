@@ -297,6 +297,20 @@ public final class NightEngineBridge {
         night_engine_minilab_reset_session(ptr)
     }
 
+    public func setVirtualKey(note: UInt8, velocity: UInt8, pressed: Bool, nowSec: Double) {
+        night_engine_minilab_set_virtual_key(ptr, note & 0x7F, velocity & 0x7F, pressed, nowSec)
+    }
+
+    public func setVirtualPitchBend(_ bipolar: Double, nowSec: Double) {
+        let clamped = Float(min(max(bipolar, -1.0), 1.0))
+        night_engine_minilab_set_virtual_pitch(ptr, clamped, nowSec)
+    }
+
+    public func setVirtualModStrip(_ normalized: Double, nowSec: Double) {
+        let clamped = Float(min(max(normalized, 0.0), 1.0))
+        night_engine_minilab_set_virtual_mod(ptr, clamped, nowSec)
+    }
+
     public func miniLabProbeBurst() -> [[UInt8]] {
         var buf = [UInt8](repeating: 0, count: 2048)
         let written = buf.withUnsafeMutableBufferPointer { bPtr in
@@ -335,6 +349,42 @@ public final class NightEngineBridge {
             night_engine_ingest_gear_midi(ptr, gearKind.rawValue, bPtr.baseAddress, bPtr.count, nowSec)
         }
         return GearIngestOutcome(rawMask: mask)
+    }
+
+    public func miniLabTelemetry() -> MiniLabTelemetrySnapshot {
+        var raw = NightMiniLabTelemetryC()
+        guard night_engine_fill_minilab_telemetry(ptr, &raw) else {
+            return MiniLabTelemetrySnapshot()
+        }
+        var held: Set<UInt8> = []
+        withUnsafeBytes(of: raw.active_notes_bitmap) { bitmap in
+            for byteIdx in 0..<min(bitmap.count, 16) {
+                let b = bitmap[byteIdx]
+                guard b != 0 else { continue }
+                for bit in 0..<8 where (b & (1 << bit)) != 0 {
+                    held.insert(UInt8(byteIdx * 8 + bit))
+                }
+            }
+        }
+        return MiniLabTelemetrySnapshot(
+            pitchBendBipolar: Double(raw.pitch_bend),
+            modStripUnit: Double(raw.mod_wheel),
+            lastPadBank: Int(raw.last_pad_bank),
+            lastActivePad: Int(raw.last_active_pad),
+            bankEventSeq: raw.bank_event_seq,
+            heldMidiNotes: held
+        )
+    }
+
+    public static let ceilingOverviewCellCount = 112
+    public static let ceilingOverviewByteCount = 336
+
+    public func ceilingOverviewRGB112() -> [UInt8] {
+        var rgb = [UInt8](repeating: 0, count: Self.ceilingOverviewByteCount)
+        _ = rgb.withUnsafeMutableBufferPointer { bPtr in
+            night_engine_fill_ceiling_overview_rgb(ptr, bPtr.baseAddress)
+        }
+        return rgb
     }
 
     private static func unpackLengthPrefixedFrames(_ buf: [UInt8], written: Int) -> [[UInt8]] {

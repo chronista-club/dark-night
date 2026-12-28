@@ -1,6 +1,7 @@
 // Action: mem_1CiDbnCiW33pxJQW5eHnut, mem_1CiFBbbFivLb24khkpd4qF
 // Spec: docs/spec/12-shin-main-window-and-stages.md (REQ-WIN-001..REQ-WIN-005)
 
+import Combine
 import CoreGraphics
 import CreoUI
 import Foundation
@@ -531,5 +532,275 @@ struct DarkNightMacTests {
         await state.stopAndWait()
         // 2 回目の呼び出しも冪等に即完了する
         await state.stopAndWait()
+    }
+
+    // MARK: - REQ-MLAB-004: 案β (上部 112 灯空間俯瞰 + downEdge MiniLab mkII コンソール状態・テレメトリ同期)
+
+    @Test func reqMlab004PlanBetaConsoleStateOctaveKeybedAndTelemetrySync() {
+        var console = MiniLabConsoleState()
+        #expect(console.dockExpanded)
+        #expect(console.keybedExpanded)
+        #expect(!console.padBank2Active)
+        #expect(console.octaveOffset == 0)
+        #expect(console.baseMidiNote == 48) // C3
+
+        // 25鍵 (C3..C5) は白鍵 15 + 黒鍵 10 = 25 鍵構成
+        let whites = (0..<MiniLabConsoleState.keyCount).filter { !MiniLabConsoleState.isBlackKey(offsetIn25: $0) }
+        let blacks = (0..<MiniLabConsoleState.keyCount).filter { MiniLabConsoleState.isBlackKey(offsetIn25: $0) }
+        #expect(whites.count == 15)
+        #expect(blacks.count == 10)
+
+        // Oct - / Oct + は -2..+2 (C1=24 .. C5=72 起点) にクランプ
+        console.stepOctave(-5)
+        #expect(console.octaveOffset == -2)
+        #expect(console.baseMidiNote == 24)
+        console.stepOctave(10)
+        #expect(console.octaveOffset == 2)
+        #expect(console.baseMidiNote == 72)
+        console.stepOctave(-2)
+        #expect(console.baseMidiNote == 48)
+
+        // 25鍵折りたたみトグル & ドック最小化トグル
+        console.toggleKeybed()
+        #expect(!console.keybedExpanded)
+        console.toggleKeybed()
+        #expect(console.keybedExpanded)
+        console.toggleDock()
+        #expect(!console.dockExpanded)
+        console.toggleDock()
+        #expect(console.dockExpanded)
+
+        // NightEngineBridge 経由の実機テレメトリ (KeyOn / PitchBend / Mod / Bank 2 自動追従) + 112灯空間俯瞰 sRGB
+        let engine = NightEngineBridge()
+        engine.advanceFrame(nowSec: 0.5)
+        let overviewLit = engine.ceilingOverviewRGB112()
+        #expect(overviewLit.count == 336)
+        #expect(overviewLit.contains(where: { $0 > 0 }))
+
+        engine.setBlackout(true)
+        engine.advanceFrame(nowSec: 0.6)
+        let overviewDark = engine.ceilingOverviewRGB112()
+        #expect(overviewDark.allSatisfy { $0 == 0 })
+        engine.setBlackout(false)
+
+        // 実機からの押鍵 C4 (60), Pitch Max (+1.0), Mod (100/127), Bank 2 Pad 11 (CC 24 = 127)
+        _ = engine.ingestGearMIDI(
+            gearKind: .minilab,
+            bytes: [0x90, 60, 110, 0xE0, 0x7F, 0x7F, 0xB0, 1, 100, 0xB0, 24, 127],
+            nowSec: 1.0
+        )
+        let t1 = engine.miniLabTelemetry()
+        console.applyEngineTelemetry(t1)
+        #expect(console.heldMidiNotes.contains(60))
+        #expect(console.pitchBendBipolar > 0.98)
+        #expect(abs(console.modStripUnit - (100.0 / 127.0)) < 0.01)
+        #expect(console.padBank2Active)
+
+        // KeyOff とセッションリセットで保持ノートと Pitch Bend がクリアされる
+        _ = engine.ingestGearMIDI(gearKind: .minilab, bytes: [0x80, 60, 0], nowSec: 1.1)
+        console.applyEngineTelemetry(engine.miniLabTelemetry())
+        #expect(!console.heldMidiNotes.contains(60))
+
+        engine.resetMiniLabSession()
+        console.applyEngineTelemetry(engine.miniLabTelemetry())
+        #expect(console.heldMidiNotes.isEmpty)
+        #expect(abs(console.pitchBendBipolar) < 0.001)
+    }
+
+    @MainActor
+    @Test func reqMlab004AppStateVirtualConsoleAndSpatialOverviewLiveSync() async {
+        let appState = DarkNightAppState(
+            fieldConfig: ClubFieldConfig(enabled: false, address: .defaultValue, target: .defaultHq)
+        )
+        #expect(appState.shell.workspaceStage == .compose)
+        #expect(appState.ceilingOverviewRGB.count == NightEngineBridge.ceilingOverviewByteCount)
+        let baselineSum = appState.ceilingOverviewRGB.reduce(0) { $0 + Int($1) }
+        #expect(baselineSum > 0)
+
+        // 1. 仮想 25 鍵の押下・解放が Rust MiniLabVm テレメトリと AccentMix / 112灯俯瞰へ即反映される
+        appState.pressVirtualMiniLabKey(60, velocity: 112)
+        #expect(appState.miniLabConsole.heldMidiNotes.contains(60))
+        appState.releaseVirtualMiniLabKey(60)
+        #expect(!appState.miniLabConsole.heldMidiNotes.contains(60))
+
+        // 2. Pitch ストリップ (バネ復帰 0.0) & Mod ストリップ (ラッチ保持 -> K4 Floor)
+        appState.setVirtualPitchBend(0.5)
+        #expect(abs(appState.miniLabConsole.pitchBendBipolar - 0.5) < 0.02)
+        appState.setVirtualPitchBend(0.0)
+        #expect(abs(appState.miniLabConsole.pitchBendBipolar) < 0.01)
+
+        appState.setVirtualModStrip(0.8)
+        #expect(abs(appState.miniLabConsole.modStripUnit - 0.8) < 0.02)
+        #expect(abs(appState.knobValues[3] - 0.8) < 0.02)
+
+        // 3. ロータリーエンコーダ (Coarse / Fine / Shift+Enc1 -> K8 MasterDimmer / Push -> Release & NextPat)
+        let ceilBefore = appState.knobValues[0]
+        appState.nudgeMiniLabEncoder(index0Based: 0, deltaTicks: 2)
+        #expect(abs(appState.knobValues[0] - (ceilBefore + 0.03)) < 1e-4)
+
+        let ceilBeforeFine = appState.knobValues[0]
+        appState.nudgeMiniLabEncoder(index0Based: 8, deltaTicks: -2)
+        #expect(abs(appState.knobValues[0] - (ceilBeforeFine - 0.01)) < 1e-4)
+
+        appState.miniLabConsole.toggleShift()
+        let dimBefore = appState.knobValues[7]
+        appState.nudgeMiniLabEncoder(index0Based: 0, deltaTicks: -4)
+        #expect(abs(appState.knobValues[7] - (dimBefore - 0.06)) < 1e-4)
+        let resoBefore = appState.knobValues[6]
+        appState.nudgeMiniLabEncoder(index0Based: 8, deltaTicks: 2) // Shift + Enc 9 = K7 coarse (0.015/tick)
+        #expect(abs(appState.knobValues[6] - (resoBefore + 0.03)) < 1e-4)
+        appState.miniLabConsole.toggleShift()
+
+        #expect(appState.hasLightingOverride)
+        appState.triggerMiniLabEncoderPush(index0Based: 0) // Enc 1 Push = ReleaseOverrides
+        #expect(!appState.hasLightingOverride)
+
+        let patBeforePush = appState.activePatternIndex
+        appState.triggerMiniLabEncoderPush(index0Based: 8) // Enc 9 Push = Next Pattern
+        #expect(appState.activePatternIndex == (patBeforePush + 1) % appState.engine.patternCount)
+
+        // 4. Bank 2 パッドで Luau パターン直選、Bank 1 パッドでカメラ・Cue・Blackout が 112灯俯瞰へ即同期
+        appState.miniLabConsole.togglePadBank()
+        #expect(appState.miniLabConsole.padBank2Active)
+        appState.triggerMiniLabPad(slot0To7: 4)
+        #expect(appState.activePatternIndex == 4)
+
+        appState.miniLabConsole.togglePadBank()
+        #expect(!appState.miniLabConsole.padBank2Active)
+        appState.triggerMiniLabPad(slot0To7: 2) // Pad 3 = Stage cam
+        #expect(appState.activeCameraIndex == 2)
+
+        appState.selectPattern(2) // 03_radial_ripple (P7 Cue Burst shockwave pattern)
+        let preCueOverview = appState.ceilingOverviewRGB
+        appState.triggerMiniLabPad(slot0To7: 6) // Pad 7 = SendCue ("drop")
+        #expect(appState.ceilingOverviewRGB != preCueOverview)
+
+        // 5. Compose 時間進行 (tickComposeOverview): Flash ピーク後に時間経過で減衰し固まらないこと
+        appState.selectPattern(0)
+        appState.tickComposeOverview(atSec: 10.0)
+        let steadyBeforeFlash = appState.ceilingOverviewRGB.reduce(0) { $0 + Int($1) }
+        appState.engine.triggerFlash(nowSec: 10.0)
+        appState.tickComposeOverview(atSec: 10.01)
+        let flashPeakSum = appState.ceilingOverviewRGB.reduce(0) { $0 + Int($1) }
+        #expect(flashPeakSum > steadyBeforeFlash)
+        appState.tickComposeOverview(atSec: 13.0)
+        let decayedAfterFlash = appState.ceilingOverviewRGB.reduce(0) { $0 + Int($1) }
+        #expect(decayedAfterFlash < flashPeakSum)
+
+        // 6. 複数 ch 同音保持 (SF-03) と Quiesce / USB 抜去切断時のコンソール押鍵・Pitch・CameraOrbit クリア
+        appState.processGearMIDIPacket(
+            gearKind: .minilab,
+            bytes: [0x90, 60, 100, 0x91, 60, 100, 0x80, 60, 0, 0xE0, 0x7F, 0x7F]
+        )
+        #expect(appState.miniLabConsole.heldMidiNotes.contains(60))
+        #expect(appState.miniLabConsole.pitchBendBipolar > 0.95)
+        #expect(abs(appState.knobValues[5] - 0.75) < 0.02) // Pitch +1.0 warped K6 CameraOrbit (0.25 + 0.50 = 0.75)
+        _ = appState.lnxLink.onBuildQuiesceFrames?(DarkNightLnxLink.minilabGearID)
+        #expect(appState.miniLabConsole.heldMidiNotes.isEmpty)
+        #expect(abs(appState.miniLabConsole.pitchBendBipolar) < 0.001)
+        #expect(abs(appState.knobValues[5] - 0.25) < 0.01) // K6 CameraOrbit springs back to default 0.25
+
+        appState.pressVirtualMiniLabKey(64)
+        #expect(appState.miniLabConsole.heldMidiNotes.contains(64))
+        appState.lnxLink.onGearDetached?(DarkNightLnxLink.minilabGearID)
+        #expect(appState.miniLabConsole.heldMidiNotes.isEmpty)
+
+        // 7. 実機 Working Memory で Mod が CC 11 へ変更されても、画面の仮想 Mod ストリップは機能する (SF-R2-03)
+        appState.processGearMIDIPacket(
+            gearKind: .minilab,
+            bytes: [0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x02, 0x00, 0x03, 0x40, 0x0B, 0xF7]
+        )
+        appState.setVirtualModStrip(0.90)
+        #expect(abs(appState.miniLabConsole.modStripUnit - 0.90) < 0.02)
+        #expect(abs(appState.knobValues[3] - 0.90) < 0.02)
+
+        // 8. Mix / Produce ステージでもカメラ・Blackout 切替で Bank 1 padLEDColors が即時更新される (MB-R2-01)
+        appState.shell.selectStage(.mix, openLeftPeek: false)
+        let pad1Before = appState.padLEDColors[1]
+        appState.selectCameraIndex(1) // Crowd cam -> Pad 2 turns White
+        #expect(appState.padLEDColors[1] != pad1Before)
+        appState.shell.selectStage(.compose, openLeftPeek: false)
+
+        // 9. 完全静止状態の Compose (Story/Demo/Field音楽信号OFF・減衰完了後) では 20Hz タイマー tick が objectWillChange を 0 回に保つ (MB-R2-02)
+        appState.selectPattern(0)
+        appState.tickComposeOverview(atSec: 60.0)
+        var publishCount = 0
+        let cancellable = appState.objectWillChange.sink { _ in publishCount += 1 }
+        appState.tickComposeOverviewIfActive(nowSec: 60.05)
+        appState.tickComposeOverviewIfActive(nowSec: 60.10)
+        cancellable.cancel()
+        #expect(publishCount == 0)
+
+        // 10. Story 再生中は演出上の暗転区間 (showcase_32s: 23.65s ON -> 24.00s OFF) でも Compose tick が止まらず復帰する (MB-R3-01)
+        appState.engine.setStoryPlaying(true, nowSec: 0.0)
+        appState.tickComposeOverview(atSec: 0.0)
+        #expect(appState.isStoryPlaying)
+        appState.tickComposeOverviewIfActive(nowSec: 23.80)
+        #expect(appState.isBlackout)
+        appState.tickComposeOverviewIfActive(nowSec: 24.20)
+        #expect(!appState.isBlackout)
+        #expect(appState.ceilingOverviewRGB.contains(where: { $0 > 0 }))
+        appState.engine.setStoryPlaying(false, nowSec: 24.20)
+
+        // 11. 実機 Oct -2 での低音 C1 (note 24) 押鍵にコンソール OCT 表示が自動追従し、かつ実機 ch1 と仮想鍵盤の同音保持が干渉しない (SF-R3-01/02)
+        appState.processGearMIDIPacket(gearKind: .minilab, bytes: [0x90, 24, 100])
+        #expect(appState.miniLabConsole.octaveOffset == -2)
+        #expect(appState.miniLabConsole.baseMidiNote == 24)
+        appState.processGearMIDIPacket(gearKind: .minilab, bytes: [0x80, 24, 0, 0x90, 60, 100])
+        #expect(appState.miniLabConsole.octaveOffset == -1) // [36..60] に note 60 が最小シフトで収まる
+        appState.pressVirtualMiniLabKey(60)
+        appState.releaseVirtualMiniLabKey(60) // 仮想鍵だけ離しても実機 ch1 の 60 は保持されたまま
+        #expect(appState.miniLabConsole.heldMidiNotes.contains(60))
+        appState.processGearMIDIPacket(gearKind: .minilab, bytes: [0x80, 60, 0, 0x90, 96, 100])
+        #expect(appState.miniLabConsole.octaveOffset == 2) // Oct +2 高音端 C7 (note 96) にも自動追従
+        appState.processGearMIDIPacket(gearKind: .minilab, bytes: [0x80, 96, 0])
+        #expect(!appState.miniLabConsole.heldMidiNotes.contains(96))
+
+        // 12. 実機分割 SysEx 受信途中に仮想鍵盤・仮想 Pitch を操作しても SysEx バッファが破棄されず、また ch16 パッド割当とも衝突しない (SF-R4-01/02)
+        appState.selectCameraIndex(2) // Stage cam
+        // Pad 1 (0x70) を Note mode (0x09), ch16 (0x0F), note 60 (0x3C) に設定しても仮想 C4 (60) はカメラ 0 に誤爆しない
+        appState.processGearMIDIPacket(
+            gearKind: .minilab,
+            bytes: [
+                0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x02, 0x00, 0x01, 0x70, 0x09, 0xF7,
+                0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x02, 0x00, 0x02, 0x70, 0x0F, 0xF7,
+                0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x02, 0x00, 0x03, 0x70, 0x3C, 0xF7,
+            ]
+        )
+        // 分割 SysEx 前半 (Mod strip 0x40 の CC 番号応答の途中)
+        appState.processGearMIDIPacket(
+            gearKind: .minilab,
+            bytes: [0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x02, 0x00, 0x03, 0x40]
+        )
+        appState.pressVirtualMiniLabKey(60)
+        appState.setVirtualPitchBend(0.25)
+        #expect(appState.activeCameraIndex == 2) // 仮想鍵 60 が Pad 1 カメラ 0 へ誤爆していないこと
+        appState.releaseVirtualMiniLabKey(60)
+        appState.setVirtualPitchBend(0.0)
+        // 分割 SysEx 後半 (CC 12 = 0x0C, F7) -> 実機 CC 12 = 127 が Mod 1.0 として受理されること
+        appState.processGearMIDIPacket(gearKind: .minilab, bytes: [0x0C, 0xF7, 0xB0, 12, 127])
+        #expect(abs(appState.miniLabConsole.modStripUnit - 1.0) < 0.01)
+
+        // 13. Blackout ON からの実機 Pad 8 (ReleaseOverrides) が画面 Release と同様に Blackout も解除する (MB-R4-01)
+        appState.processGearMIDIPacket(gearKind: .minilab, bytes: [0x99, 40, 100]) // Pad 5 = Blackout ON
+        #expect(appState.isBlackout)
+        appState.processGearMIDIPacket(gearKind: .minilab, bytes: [0x99, 43, 100]) // Pad 8 = ReleaseOverrides
+        #expect(!appState.isBlackout)
+
+        // 14. 外部 vision.light (released: true) でも Compose 減衰窓が開き、0.35s 減衰が tick で最後まで進む
+        appState.setKnob(1, value: 1.0)
+        _ = appState.fieldLink.onExternalLightDirective?(
+            FieldVisionLight(ceiling: nil, floor: nil, density: nil, accentMix: nil, blackout: false, released: true)
+        )
+        let immediatelyAfterExtRelease = appState.ceilingOverviewRGB.reduce(0) { $0 + Int($1) }
+        appState.tickComposeOverviewIfActive(nowSec: appState.elapsedSec() + 1.5)
+        let settledAfterExtRelease = appState.ceilingOverviewRGB.reduce(0) { $0 + Int($1) }
+        #expect(settledAfterExtRelease < immediatelyAfterExtRelease)
+
+        appState.triggerMiniLabPad(slot0To7: 4) // Pad 5 = Blackout ON -> 112灯すべて 0
+        #expect(appState.isBlackout)
+        #expect(appState.ceilingOverviewRGB.allSatisfy { $0 == 0 })
+
+        await appState.stopAndWait()
     }
 }
