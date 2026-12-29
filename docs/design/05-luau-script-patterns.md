@@ -46,7 +46,8 @@ flowchart LR
 
 ### 3. Luau ホスト API (`crates/night-script/src/lib.rs`)
 - **サンドボックス**:
-  - `Lua::new()`（Luau 標準の安全なライブラリのみ有効、`io` / `os.execute` 等は存在しない）＋ `lua.sandbox(true)`
+  - `Lua::new()` ＋ `lua.set_memory_limit(16 * 1024 * 1024)`（16 MiB ヒープ上限で単発巨大アロケーション OOM を遮断）＋ `require` (`FsRequirer`) / `loadstring` / `collectgarbage` の明示 `nil` 除去 ＋ `lua.sandbox(true)`
+  - `mlua::chunk::ChunkMode::Text`（`"t"` モード、`luaL_isbytecode` による Luau v1..v14 バイトコードヘッダ `0x00..=0x0E` 拒否）に加えて先頭制御バイト（`< 0x09`）および NUL バイト検査を二重適用し、`=` プレフィックス付きチャンク名で純粋テキストスクリプトのみをコンパイル・評価する（未検証バイナリチャンクが `luau_load` に到達することを完全に防ぐ）。また `PatternBank` のディレクトリ走査・ホットリロードでは `symlink_metadata` によりシンボリックリンク追従を禁止する。
   - 1 回の `tick` / ロードあたり最大割り込みチェック回数（`MAX_INTERRUPT_POLLS = 50_000`）を `set_interrupt` で強制し、無限ループを `< 2ms` で安全に打ち切る。
 - **`inp`（読み取り専用コンテキスト UserData）**:
   - `inp.time`, `inp.rows`, `inp.cols`, `inp.energy_rms`, `inp.energy_peak`, `inp.bpm`, `inp.has_bpm`, `inp.cue`, `inp.cue_age`, `inp.flash`, `inp.blackout`, `inp.camera`
@@ -72,3 +73,4 @@ flowchart LR
 ## Status log
 
 - 2026-12-03: 初版作成（`mlua` Luau サンドボックス × `SceneRigState` 3,072B Uniform × 無停止ホットリロード設計）。
+- 2026-12-29: L4 防御監査反映（`mem_1CiUUHMrLzdykKhENDyDdy`, F-18 & F-26 — 16 MiB VM メモリ上限、`require` / `loadstring` / `collectgarbage` 除去、バイナリバイトコードおよび `patterns_dir` 内 symlink 拒否を追加）。

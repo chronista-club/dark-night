@@ -276,6 +276,31 @@ struct BunkerControlView: View {
                     in: 0.15...1.30
                 )
             }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Toggle(
+                        lang.text("Mac Remote Sync (DNVP v2 HMAC)", "Mac リモート同期 (DNVP v2 HMAC)", "Mac-Remote-Sync (DNVP v2 HMAC)"),
+                        isOn: Binding(
+                            get: { model.isRemoteSyncEnabled },
+                            set: { model.setRemoteSyncEnabled($0) }
+                        )
+                    )
+                    .font(.caption.weight(.semibold))
+                    Spacer()
+                    Button(lang.text("Rotate Key", "鍵を再生成", "Schlüssel neu")) {
+                        model.rotateRemoteSyncToken()
+                    }
+                    .font(.caption2)
+                    .buttonStyle(.bordered)
+                }
+                if model.isRemoteSyncEnabled {
+                    Text("Key: \(model.remoteSyncToken) · \(model.localAddressHint)")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
         }
         .padding(24)
         .task {

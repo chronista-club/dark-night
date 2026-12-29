@@ -42,6 +42,11 @@ float night_engine_effective_knob(const NightVisionEngine *engine, int32_t knob_
 void night_engine_trigger_flash(NightVisionEngine *engine, double now_sec);
 void night_engine_release_overrides(NightVisionEngine *engine, double now_sec);
 
+bool night_engine_set_dnvp_secret(
+    NightVisionEngine *engine,
+    const uint8_t *secret_bytes,
+    size_t secret_len
+);
 bool night_engine_ingest_dnvp(
     NightVisionEngine *engine,
     const uint8_t *bytes,

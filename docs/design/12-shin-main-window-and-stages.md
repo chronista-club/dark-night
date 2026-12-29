@@ -99,3 +99,5 @@ flowchart TB
 ## Status log
 
 - 2026-12-21: 初版 Draft 作成（`mem_1CiDbnCiW33pxJQW5eHnut`）。
+- 2026-12-25: シン・Main Window (`CUEdgeShell` 5 動詞ステージ・構図 X 直交 Node Flow・`CreoIcon` ベクタ統一・`presence.List` `~hq` 自動追従) 実装。
+- 2026-12-29: `creo-ui` v0.40 追従 & L4 防御強化（`mem_1CiUUHMrLzdykKhENDyDdy` — `Ichimi Bass` を含む 6 ファミリー / 12 テーマ公式名メニュー対応、`ComposeSpatialOverviewBar` カメラリグ切替への `CUPillGroup` 滑走ピル導入、`.pulse` 経過時間 9 時間上限 `MAX_VALID_STORY_ELAPSED_US` による `i64` オーバーフローおよび `f32` シェーダ時間凍結防止［F-17］、`Produce` ステージへの Vision Pro `DNVP v2` ペアリング鍵入力欄追加［F-20］）。

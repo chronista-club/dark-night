@@ -251,12 +251,15 @@ private struct GlobalStageBarView: View {
             .help(stage.localizedTooltip(in: language))
 
             if stage.isPerformanceLocked {
-                Label(language.text("Locked", "ロック中", "Gesperrt"), systemImage: "lock.fill")
-                    .font(DarkNightFont.caption.bold())
-                    .foregroundColor(theme.semanticSuccessText)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(theme.semanticSuccessSubtle))
+                HStack(spacing: 4) {
+                    CreoIcon(.pushPinFill, size: 11)
+                    Text(language.text("Locked", "ロック中", "Gesperrt"))
+                }
+                .font(DarkNightFont.caption.bold())
+                .foregroundColor(theme.semanticSuccessText)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(theme.semanticSuccessSubtle))
             }
 
             Divider().frame(height: 18)
@@ -277,9 +280,8 @@ private struct GlobalStageBarView: View {
                         .foregroundColor(theme.brandPrimary)
                 }
                 if ssot.pulse?.playing == true {
-                    Text("▶")
-                        .font(DarkNightFont.chipBold)
-                        .foregroundColor(theme.semanticSuccessText)
+                    CreoIcon(.play, size: 10)
+                        .foregroundStyle(theme.semanticSuccessText)
                 }
             }
             .padding(.horizontal, 9)
@@ -353,17 +355,17 @@ private struct GlobalStageBarView: View {
             .padding(.vertical, 3)
             .background(Capsule().fill(theme.surfaceBgSubtle))
 
-            // Theme Menu (8 CreoThemes) & Language Menu (EN / JA / DE)
+            // Theme Menu (12 CreoThemes = 6 Families × Dark/Light) & Language Menu (EN / JA / DE)
             Menu {
                 Section(language.text("Theme Family", "テーマ系統", "Themenfamilie")) {
-                    ForEach(CreoThemeFamily.allCases, id: \.self) { fam in
+                    ForEach(CreoThemeFamily.orderedForMenu, id: \.self) { fam in
                         Button {
                             themeStore.family = fam
                         } label: {
                             if themeStore.family == fam {
-                                Label(fam.rawValue.capitalized, systemImage: "checkmark")
+                                Label(fam.displayTitle, systemImage: "checkmark")
                             } else {
-                                Text(fam.rawValue.capitalized)
+                                Text(fam.displayTitle)
                             }
                         }
                     }
@@ -693,7 +695,7 @@ private struct RightInspectorPeekView: View {
                         Text(pat).font(DarkNightFont.deskCaption)
                         Spacer()
                         if appState.activePatternIndex == idx {
-                            Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
+                            CreoIcon(.check, size: 12)
                         }
                     }
                     .foregroundColor(appState.activePatternIndex == idx ? theme.brandPrimary : theme.textPrimary)
@@ -1187,6 +1189,17 @@ private struct ProduceStageView: View {
                         .font(DarkNightFont.deskNumber)
                         .frame(width: 64)
                     }
+
+                    TextField(
+                        language.text(
+                            "Vision Pro Pairing Token (DNVP v2 HMAC)",
+                            "Vision Pro ペアリング鍵 (DNVP v2 HMAC)",
+                            "Vision Pro Kopplungsschlüssel (DNVP v2 HMAC)"
+                        ),
+                        text: $appState.visionProSyncToken
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(DarkNightFont.deskNumber)
 
                     Divider()
                     Text(String(format: "Display EDR Potential Headroom: %.2fx", appState.edrMaxHeadroom))

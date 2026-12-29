@@ -129,3 +129,52 @@ fn req_m3_002_dnvp_72_byte_udp_packet_roundtrips_surface_resonance_and_edge_trig
     bad[0] = b'X';
     assert!(DnvpPacket::from_bytes(&bad).is_none());
 }
+
+#[test]
+fn sec_f20_dnvp_hmac_sha256_signs_and_rejects_unauthenticated_or_tampered_packets() {
+    // Action: mem_1CiUUHMrLzdykKhENDyDdy (Audit F-20)
+    use night_core::DNVP_SIGNED_PACKET_BYTES;
+
+    let mut sender_surface = ControlSurfaceState::new();
+    sender_surface.turn_knob(Lpd8Knob::CeilingIntensity, 0.91);
+    let sender_res = ResonanceInput {
+        playhead_time_us: TimeUs(3_000_000),
+        energy_rms: 0.65,
+        energy_peak: 0.88,
+        pulse_bpm: Some(128.0),
+        ..ResonanceInput::default()
+    };
+    let pkt = DnvpPacket::from_live_state(&sender_surface, &sender_res, Some(3), 101, 2);
+
+    // Empty secret must be refused
+    assert!(pkt.to_signed_bytes(b"").is_none());
+
+    let secret = b"bunker-pair-secret-0123456789abcdef";
+    let signed = pkt.to_signed_bytes(secret).expect("sign with valid secret");
+    assert_eq!(signed.len(), DNVP_SIGNED_PACKET_BYTES);
+    assert_eq!(&signed[0..4], b"DNV\x02");
+
+    // Matching secret decodes cleanly
+    let verified = DnvpPacket::from_signed_bytes(&signed, secret).expect("verify HMAC-SHA256");
+    assert_eq!(verified, pkt);
+
+    // Wrong secret, empty secret, plain 72B v1 packet, tampered body, or tampered MAC must all be rejected
+    assert!(DnvpPacket::from_signed_bytes(&signed, b"wrong-secret").is_none());
+    assert!(DnvpPacket::from_signed_bytes(&signed, b"").is_none());
+    assert!(DnvpPacket::from_signed_bytes(&pkt.to_bytes(), secret).is_none());
+
+    let mut flipped_body = signed;
+    flipped_body[70] ^= 0x01; // attempt to spoof flash_seq
+    assert!(DnvpPacket::from_signed_bytes(&flipped_body, secret).is_none());
+
+    let mut flipped_tag = signed;
+    flipped_tag[87] ^= 0x80;
+    assert!(DnvpPacket::from_signed_bytes(&flipped_tag, secret).is_none());
+
+    let mut trailing_garbage = signed.to_vec();
+    trailing_garbage.push(0xAA);
+    assert!(
+        DnvpPacket::from_signed_bytes(&trailing_garbage, secret).is_none(),
+        "signed DNVP v2 packet must reject trailing unauthenticated bytes"
+    );
+}

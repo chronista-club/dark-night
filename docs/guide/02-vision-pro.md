@@ -43,12 +43,21 @@ xcodebuild -project visionos/DarkNightVision.xcodeproj \
    - **Pattern 切替**（全 8 種の `.luau` パターンを即座に切替）
    - **Micro-OLED Comfort Exposure スライダー**（Micro-OLED 上で一番気持ちいい暗部の締まりに微調整）
 
-## 3. Mac 側の LPD8 演奏 ＆ `floor-burst` とリアルタイム同期する（Live Jam）
+## 3. Mac 側の演奏 ＆ `club-field` / `floor-burst` とリアルタイム同期する（Live Jam）
 
-Vision Pro のランチャーに表示されている受信ポート（`:7889`）に対し、同じ Wi-Fi 上の Mac から `--vision-target <VisionProのIP>:7889` を付けて `dark-night` を起動する：
+同一 LAN 上の第三者による未認証パケット注入を防ぐため、`DarkNightVision` のリモート UDP 待受（`:7889`）は **起動時既定 OFF** であり、88 バイトの HMAC-SHA256 署名付きパケット（`DNVP v2`）のみを受理する。以下の手順でペアリングする：
+
+1. Vision Pro のランチャー下部にある **「Mac Remote Sync」** トグルを **ON** にする（アプリ起動ごとにメモリ上のみで生成されるエフェメラル 128-bit ペアリング鍵 `Key: <32桁hex>` が表示され、`:7889` 待受が開始される。鍵を失効・再発行したい場合は **「Rotate Key」** をタップ）。
+2. **`DarkNight for Mac` GUI から繋ぐ場合**:
+   - `Produce` ステージの **「Apple Vision Pro (DNVP UDP Sync)」** カードで、送信先ホスト・ポート（`<VisionProのIP>` : `7889`）と **「Vision Pro ペアリング鍵 (DNVP v2 HMAC)」**（英語表示: `Vision Pro Pairing Token (DNVP v2 HMAC)`）欄に Vision Pro 側の `Key` を入力し、**「Vision Pro へ空間状態をライブ送出」**（英語表示: `Stream Live State to Vision Pro`）トグルを **ON** にする（起動時に環境変数 `DARK_NIGHT_VISION_TOKEN` を設定しておけば自動入力される）。
+   - トグルを ON にした後、左レールから **`Play`**（または **`Edit`**）ステージへ切り替えると 60fps 描画ループに伴う `DNVP v2` パケット送出が始まる（`Produce` 画面に留まっている間や、16〜256 バイト外の無効な鍵が入っている間は送出が待機状態になる）。
+3. **CLI `dark-night` から繋ぐ場合**:
+   - `--vision-target <VisionProのIP>:7889` と `--vision-token <KEY>`（または環境変数 `DARK_NIGHT_VISION_TOKEN=<KEY>`）を渡して起動する：
 
 ```bash
-cargo run --release -p dark-night -- --vision-target 192.168.1.50:7889
+cargo run --release -p dark-night -- \
+  --vision-target 192.168.1.50:7889 \
+  --vision-token <VisionProに表示された32桁Key>
 ```
 
-Mac に繋がった実機 `AKAI LPD8 mk2`（`lnx` 経由）のノブ・パッド操作、パターン切替、および `floor-burst` の音の `.energy` / `.pulse` / `.cue` が Vision Pro 内のバンカー空間へそのままリアルタイム反映される。
+Mac に繋がった実機 `Arturia MiniLab mkII` / `AKAI LPD8 mk2`（`lnx` 経由）の演奏操作、パターン切替、および `club-field`（`~hq`）や `floor-burst` の共鳴信号が Vision Pro 内のバンカー空間へリアルタイム反映される。

@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
-use mlua::{Function, Lua, RegistryKey, UserData, UserDataFields, UserDataMethods, VmState};
+use mlua::chunk::ChunkMode;
+use mlua::{Function, Lua, RegistryKey, UserData, UserDataFields, UserDataMethods, Value, VmState};
 use night_core::{
     ControlSurfaceState, Lpd8Knob, ResonanceInput, Rgb8, SceneRigState, SpaceBlueprint, TimeUs,
     blend_knob_channel,
@@ -15,6 +16,7 @@ use night_core::{
 use thiserror::Error;
 
 const MAX_INTERRUPT_POLLS: usize = 50_000;
+const MAX_LUAU_MEMORY_BYTES: usize = 16 * 1024 * 1024;
 
 const ALL_KNOBS: [Lpd8Knob; 8] = [
     Lpd8Knob::CeilingIntensity,
@@ -234,7 +236,17 @@ pub struct LuauPatternEngine {
 impl LuauPatternEngine {
     pub fn from_source(name: impl Into<String>, source: &str) -> Result<Self, ScriptError> {
         let name = name.into();
+        // Reject NUL bytes and pre-v9 control prefixes upfront, and enforce `ChunkMode::Text` ("t")
+        // so `luaL_loadbufferenv` / `luaL_isbytecode` also blocks Luau v9..v14 headers (0x09..=0x0E + types_version 1..=3)
+        // before any bytes can reach `luau_load`.
+        if source.as_bytes().first().is_some_and(|&b| b < b'\t') || source.bytes().any(|b| b == 0) {
+            return Err(ScriptError::Lua(
+                "binary bytecode chunks are forbidden in sandbox".to_string(),
+            ));
+        }
+
         let lua = Lua::new();
+        lua.set_memory_limit(MAX_LUAU_MEMORY_BYTES)?;
         register_rig_type(&lua)?;
 
         let interrupt_steps = Arc::new(AtomicUsize::new(0));
@@ -249,9 +261,16 @@ impl LuauPatternEngine {
             }
         });
 
+        let globals = lua.globals();
+        globals.set("require", Value::Nil)?;
+        globals.set("loadstring", Value::Nil)?;
+        globals.set("collectgarbage", Value::Nil)?;
         lua.sandbox(true)?;
         interrupt_steps.store(0, Ordering::Relaxed);
-        lua.load(source).set_name(&name).exec()?;
+        lua.load(source)
+            .set_name(format!("={name}"))
+            .set_mode(ChunkMode::Text)
+            .exec()?;
 
         let tick_fn: Function = lua.globals().get("tick").map_err(|_| {
             ScriptError::Lua(format!(
@@ -341,8 +360,17 @@ struct FileStamp {
     len: u64,
 }
 
+fn is_regular_nonsymlink_luau(path: &Path) -> bool {
+    is_luau_path(path)
+        && std::fs::symlink_metadata(path)
+            .is_ok_and(|m| m.file_type().is_file() && !m.file_type().is_symlink())
+}
+
 fn read_file_stamp(path: &Path) -> Option<FileStamp> {
-    let meta = std::fs::metadata(path).ok()?;
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() || meta.file_type().is_symlink() {
+        return None;
+    }
     Some(FileStamp {
         modified: meta.modified().ok(),
         len: meta.len(),
@@ -398,7 +426,7 @@ impl PatternBank {
 
         let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)?
             .filter_map(|e| e.ok().map(|entry| entry.path()))
-            .filter(|p| p.is_file() && is_luau_path(p))
+            .filter(|p| is_regular_nonsymlink_luau(p))
             .collect();
         paths.sort();
 
@@ -568,7 +596,7 @@ impl PatternBank {
             let known: BTreeSet<PathBuf> = self.slots.iter().map(|s| s.path.clone()).collect();
             let mut new_paths: Vec<PathBuf> = entries
                 .filter_map(|e| e.ok().map(|entry| entry.path()))
-                .filter(|p| p.is_file() && is_luau_path(p) && !known.contains(p))
+                .filter(|p| is_regular_nonsymlink_luau(p) && !known.contains(p))
                 .collect();
             new_paths.sort();
             for path in new_paths {

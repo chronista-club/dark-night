@@ -42,6 +42,17 @@ public final class DarkNightAppState: ObservableObject {
     }
     @Published public var visionProTargetHost: String = "127.0.0.1"
     @Published public var visionProTargetPort: UInt16 = 7889
+    @Published public var visionProSyncToken: String = "" {
+        didSet {
+            let trimmed = visionProSyncToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && !engine.setDnvpSecret(trimmed) {
+                _ = engine.setDnvpSecret("")
+                appendLog("vision-pro: pairing token rejected (> 256 bytes); live UDP send paused")
+            } else if trimmed.isEmpty {
+                _ = engine.setDnvpSecret("")
+            }
+        }
+    }
     @Published public private(set) var lastCapturedStillURL: URL?
     @Published public private(set) var logs: [String] = []
     /// オンデマンド 3D Field 投影ペイン用の軽量フレーム世代カウンタ（`@Published` にしないことで静止時の SwiftUI 再評価を防ぐ）。
@@ -60,7 +71,7 @@ public final class DarkNightAppState: ObservableObject {
     private var lastSentLpd8LedSysex: [UInt8]?
     private var transientOverviewUntilSec: Double = -1.0
     private var didCompleteShutdown = false
-    private var dnvpSeq: UInt64 = 0
+    private var dnvpSeq: UInt64 = UInt64(max(0, Date().timeIntervalSince1970) * 1_000_000) << 12
     private var flashSeq: UInt8 = 0
     private var udpSocketFD: Int32 = -1
 
@@ -84,6 +95,13 @@ public final class DarkNightAppState: ObservableObject {
         }
         if args.contains("--play") {
             shell.selectStage(.play, openLeftPeek: false)
+        }
+        if let envToken = ProcessInfo.processInfo.environment["DARK_NIGHT_VISION_TOKEN"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !envToken.isEmpty
+        {
+            self.visionProSyncToken = envToken
+            _ = engine.setDnvpSecret(envToken)
         }
 
         syncPublishedEngineState()
@@ -662,6 +680,8 @@ public final class DarkNightAppState: ObservableObject {
     }
 
     private func emitDNVP() {
+        let trimmedToken = visionProSyncToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (16...256).contains(trimmedToken.utf8.count) else { return }
         dnvpSeq &+= 1
         guard let packet = engine.encodeDNVP(seq: dnvpSeq, flashSeq: flashSeq) else { return }
         if udpSocketFD < 0 {

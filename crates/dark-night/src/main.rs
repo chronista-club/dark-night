@@ -118,6 +118,10 @@ struct Cli {
     #[arg(long)]
     vision_target: Option<SocketAddr>,
 
+    /// Shared pairing token for authenticated DNVP v2 (88-byte HMAC-SHA256) sync (`DARK_NIGHT_VISION_TOKEN`)
+    #[arg(long)]
+    vision_token: Option<String>,
+
     /// Enable standalone 124 BPM demo resonance & showcase autoplay on launch
     #[arg(long)]
     demo: bool,
@@ -203,6 +207,7 @@ mod macos_window {
 
     struct VisionUdpSender {
         udp: Option<(UdpSocket, SocketAddr)>,
+        secret: Option<Vec<u8>>,
         seq: u64,
         flash_seq: u8,
         last_tracked_flash: Option<TimeUs>,
@@ -210,7 +215,11 @@ mod macos_window {
     }
 
     impl VisionUdpSender {
-        fn new(target: Option<SocketAddr>, now: Instant) -> Self {
+        fn new(target: Option<SocketAddr>, token: Option<String>, now: Instant) -> Self {
+            let secret = token
+                .or_else(|| std::env::var("DARK_NIGHT_VISION_TOKEN").ok())
+                .map(|s| s.trim().as_bytes().to_vec())
+                .filter(|b| !b.is_empty());
             let udp = target.and_then(|addr| {
                 let bind_addr = if addr.is_ipv6() {
                     "[::]:0"
@@ -229,9 +238,14 @@ mod macos_window {
                     }
                 }
             });
+            let initial_seq = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| (d.as_micros() as u64) << 12)
+                .unwrap_or(0);
             Self {
                 udp,
-                seq: 0,
+                secret,
+                seq: initial_seq,
                 flash_seq: 0,
                 last_tracked_flash: None,
                 last_send: now,
@@ -255,7 +269,13 @@ mod macos_window {
             let pat_idx = active_pattern.map(|i| i.min(254) as u8);
             let pkt =
                 DnvpPacket::from_live_state(surface, resonance, pat_idx, self.seq, self.flash_seq);
-            let _ = sock.send_to(&pkt.to_bytes(), target);
+            if let Some(secret) = self.secret.as_deref() {
+                if let Some(signed) = pkt.to_signed_bytes(secret) {
+                    let _ = sock.send_to(&signed, target);
+                }
+            } else {
+                let _ = sock.send_to(&pkt.to_bytes(), target);
+            }
             self.last_send = Instant::now();
         }
     }
@@ -1070,7 +1090,11 @@ mod macos_window {
             last_reload_poll: boot_instant,
             last_reported_error: None,
             last_story_error: None,
-            vision_sender: VisionUdpSender::new(cli.vision_target, boot_instant),
+            vision_sender: VisionUdpSender::new(
+                cli.vision_target,
+                cli.vision_token.clone(),
+                boot_instant,
+            ),
             init_width: cli.width,
             init_height: cli.height,
             window: None,
@@ -1198,6 +1222,7 @@ fn main() -> Result<()> {
             cli.fps,
             cli.record_duration,
             cli.vision_target,
+            &cli.vision_token,
             cli.demo,
             cli.no_demo,
             &cli.lang,

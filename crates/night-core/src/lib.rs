@@ -22,8 +22,8 @@ pub use blueprint::{
 };
 pub use burst_resonance::{
     AUDIO_CHUNK_HEADER_LEN, BurstSlotUpdate, BurstSlotValue, BurstTempo, BurstTimeline, CUE_SLOT,
-    ENERGY_SLOT, OutboundFeedItem, OutboundSurfaceTracker, PRESENCE_SLOT, PULSE_SLOT,
-    TIMELINE_SLOT, TimedResonanceBuffer,
+    ENERGY_SLOT, MAX_CUE_KIND_BYTES, MAX_VALID_TIME_US, OutboundFeedItem, OutboundSurfaceTracker,
+    PRESENCE_SLOT, PULSE_SLOT, TIMELINE_SLOT, TimedResonanceBuffer, is_sane_time_us,
 };
 pub use control_patch::{
     SpacePatchOutcome, apply_gear_event_to_surface, apply_lpd8_event_to_surface,
@@ -37,11 +37,11 @@ pub use eval::{EvaluatedSpaceEntity, EvaluatedSpaceFrame, ResonanceInput, TimeUs
 pub use field_resonance::{
     ClubFieldTarget, DARK_NIGHT_CUE_LABEL, DEFAULT_FIELD_NAME, FieldLightDirective,
     FieldResonanceBuffer, FieldTargetError, FieldVisionDirective, FieldVisionPlanner,
-    ListedFieldEntry, PRESENCE_LIST_METHOD, SOUND_BASS_SLOT, SOUND_DRUMS_SLOT, SOUND_GUITAR_SLOT,
-    SOUND_KBD_SLOT, SoundStemKind, SoundStemState, SoundStemsSnapshot, VISION_CAMERA_SLOT,
-    VISION_LIGHT_SLOT, apply_vision_directive, camera_index_to_vision_rig,
-    parse_and_select_listed_field, parse_vision_directive, select_preferred_listed_field,
-    vision_rig_to_camera_index,
+    ListedFieldEntry, MAX_VALID_STORY_ELAPSED_US, PRESENCE_LIST_METHOD, SOUND_BASS_SLOT,
+    SOUND_DRUMS_SLOT, SOUND_GUITAR_SLOT, SOUND_KBD_SLOT, SoundStemKind, SoundStemState,
+    SoundStemsSnapshot, VISION_CAMERA_SLOT, VISION_LIGHT_SLOT, apply_vision_directive,
+    camera_index_to_vision_rig, parse_and_select_listed_field, parse_vision_directive,
+    select_preferred_listed_field, valid_story_elapsed_us, vision_rig_to_camera_index,
 };
 pub use locale::{
     AppLocale, FieldHudStatus, HudSnapshot, UserPrefs, format_localized_hud_title,
@@ -69,4 +69,6 @@ pub use surface::{
     pitch_tension_scale,
 };
 pub use uniforms::{BunkerGpuUniforms, derive_bunker_uniforms};
-pub use vision_sync::{DNVP_PACKET_BYTES, DnvpPacket, EyeViewPose};
+pub use vision_sync::{
+    DNVP_AUTH_TAG_BYTES, DNVP_PACKET_BYTES, DNVP_SIGNED_PACKET_BYTES, DnvpPacket, EyeViewPose,
+};

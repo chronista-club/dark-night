@@ -111,3 +111,7 @@ flowchart LR
 - `burst_resonance.rs` / `burst_bridge.rs`（`floor-burst` `:7880` 用プロトコル）のスロット名を書き換えない（`floor-burst` の `clubs/*.kdl` バインディングを壊さない）。
 - `vision.light` の `blackout: true` 受信時に `K1` / `K4` ノブ値を `0.0` で上書きしない。
 - `.cue` の `seq` に `0` や固定値、あるいは他メンバーの既存 `seq` 以下の番号を送らない。
+
+## Status log
+
+- 2026-12-29: L4 防御監査反映（`mem_1CiUUHMrLzdykKhENDyDdy`, F-17 — `.pulse` の `(bpm, story_beat)` 換算経過時間に `MAX_VALID_STORY_ELAPSED_US = 32_400_000_000`［9 時間、`f32` シェーダ時間の 1 ULP `< 2ms < 8.33ms` @ 120fps］の上限を課す `valid_story_elapsed_us` と `abs_diff` ドリフト判定に統一し、全 BPM 帯での `i64` 減算オーバーフローおよび `f32` 時間精度凍結を防止、あわせて `.cue` `kind <= 64B` 制限を統一）。

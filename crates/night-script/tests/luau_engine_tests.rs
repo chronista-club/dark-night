@@ -313,3 +313,108 @@ fn req_m3c_002_expanded_patterns_drive_custom_shader_fx_and_32s_showcase_story_b
         "floor ripple phase must not jump wildly or rewind across beat decay (d_phase={d_phase})"
     );
 }
+
+#[test]
+fn sec_f18_and_f26_luau_sandbox_blocks_require_loadstring_bytecode_symlinks_and_caps_memory() {
+    // Action: mem_1CiUUHMrLzdykKhENDyDdy (Audit F-18 & F-26)
+    let bp = bunker_blueprint();
+    let surface = ControlSurfaceState::new();
+    let res = ResonanceInput::default();
+
+    // 1. require, loadstring, and collectgarbage must be scrubbed (nil) inside sandbox
+    let probe_globals = r#"
+        if require ~= nil then error("require leaked into sandbox") end
+        if loadstring ~= nil then error("loadstring leaked into sandbox") end
+        if collectgarbage ~= nil then error("collectgarbage leaked into sandbox") end
+        function tick(inp, rig)
+            rig:set_custom(1, 1.0)
+        end
+    "#;
+    let mut clean_eng = LuauPatternEngine::from_source("probe", probe_globals)
+        .expect("sandbox must scrub require/loadstring/collectgarbage before running chunk");
+    let mut rig = SceneRigState::from_baseline(&bp, &surface, &res);
+    clean_eng
+        .evaluate_into(&surface, &res, &mut rig)
+        .expect("tick must succeed");
+
+    // 2. Binary bytecode prefix (< 0x09 OR Luau v9..v14 0x09..=0x0E + types_version 1..=3) must be blocked before luau_load
+    let fake_luau_bytecode = "\x06\x00\x01function tick(inp, rig) end";
+    assert!(
+        LuauPatternEngine::from_source("bytecode_v6", fake_luau_bytecode).is_err(),
+        "binary Luau v6 bytecode chunk must be rejected"
+    );
+    for (label, hdr) in [
+        ("bytecode_v14", "\x0e\x02AAAA"),
+        ("bytecode_v9_tab", "\t\x01AAAA"),
+    ] {
+        let err = LuauPatternEngine::from_source(label, hdr)
+            .err()
+            .expect("Luau v9..v14 bytecode header must be rejected");
+        assert!(
+            err.to_string().contains("binary"),
+            "{label} must be blocked by ChunkMode::Text before entering luau_load, got: {err}"
+        );
+    }
+    let tab_indented_text = "\tfunction tick(inp, rig)\n\t\trig:set_custom(1, 0.5)\n\tend\n";
+    assert!(
+        LuauPatternEngine::from_source("tab_text", tab_indented_text).is_ok(),
+        "normal tab-indented Luau source text must remain valid"
+    );
+
+    // 3. 32 MiB single-call allocation (< 50,000 instruction polls) must hit 16 MiB memory cap
+    let mem_bomb = r#"
+        function tick(inp, rig)
+            local huge = string.rep("X", 32 * 1024 * 1024)
+            rig:set_custom(1, #huge)
+        end
+    "#;
+    let mut bomb_eng = LuauPatternEngine::from_source("mem_bomb", mem_bomb).expect("compile");
+    assert!(
+        bomb_eng.evaluate_into(&surface, &res, &mut rig).is_err(),
+        "32 MiB allocation must be aborted by 16 MiB Luau VM memory cap"
+    );
+
+    // 4. Symlinks inside patterns_dir pointing outside must be ignored by PatternBank::load_dir
+    #[cfg(unix)]
+    {
+        let outer = tempfile::tempdir().expect("outer tempdir");
+        let secret_luau = outer.path().join("outside.luau");
+        std::fs::write(
+            &secret_luau,
+            "function tick(inp, rig) rig:set_custom(1, 99.0) end",
+        )
+        .expect("write outside");
+
+        let patterns_dir = tempfile::tempdir().expect("patterns tempdir");
+        std::os::unix::fs::symlink(&secret_luau, patterns_dir.path().join("01_link.luau"))
+            .expect("create symlink");
+        let mut bank = PatternBank::load_dir(patterns_dir.path()).expect("load_dir");
+        assert_eq!(
+            bank.len(),
+            0,
+            "PatternBank must not follow symlinks escaping patterns_dir"
+        );
+
+        // Also verify hot-reload ignores both newly added symlinks and replacing a regular .luau with a symlink
+        let legit_path = patterns_dir.path().join("02_legit.luau");
+        std::fs::write(
+            &legit_path,
+            "function tick(inp, rig) rig:set_custom(1, 7.0) end",
+        )
+        .expect("write legit");
+        assert!(bank.poll_hot_reload());
+        std::fs::remove_file(&legit_path).expect("remove legit");
+        std::os::unix::fs::symlink(&secret_luau, &legit_path).expect("replace legit with symlink");
+        std::os::unix::fs::symlink(&secret_luau, patterns_dir.path().join("03_new_link.luau"))
+            .expect("create new symlink");
+        assert!(
+            !bank.poll_hot_reload(),
+            "poll_hot_reload must ignore symlinks"
+        );
+        let hot_rig = bank.evaluate_frame(&bp, &surface, &res);
+        assert!(
+            (hot_rig.custom_params[0] - 7.0).abs() < 1e-5,
+            "replacing a pattern file with a symlink must never load outside.luau (99.0)"
+        );
+    }
+}

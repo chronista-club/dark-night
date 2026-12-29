@@ -41,8 +41,26 @@ pub const DARK_NIGHT_CUE_LABEL: &str = "dark-night";
 const FULLWIDTH_TILDES: [char; 2] = ['\u{301C}', '\u{FF5E}'];
 
 const MICROS_PER_MINUTE: f64 = 60_000_000.0;
+/// `f32` シェーダ時間 `cam_up_time[3]` の 1 ULP を `< 2ms`（120fps `8.33ms` の 1/4 未満）に保つ経過時間上限（9 時間 = `32,400 s < 2^15 s`）。
+pub const MAX_VALID_STORY_ELAPSED_US: i64 = 32_400_000_000;
 /// `story_beat` 由来の起点がこれ以上ずれたらシークとみなして再アンカーする。
-const PHASE_REANCHOR_TOLERANCE_US: i64 = 25_000;
+const PHASE_REANCHOR_TOLERANCE_US: u64 = 25_000;
+
+/// `(bpm, story_beat)` から `f32` シェーダ時間精度と `i64` 安全性を満たす経過マイクロ秒を算出する。
+pub fn valid_story_elapsed_us(bpm: f64, story_beat: f64) -> Option<i64> {
+    if !bpm.is_finite()
+        || !(1.0..=1_000.0).contains(&bpm)
+        || !story_beat.is_finite()
+        || story_beat < 0.0
+    {
+        return None;
+    }
+    let elapsed = (story_beat * MICROS_PER_MINUTE / bpm).round();
+    if !elapsed.is_finite() || !(0.0..=(MAX_VALID_STORY_ELAPSED_US as f64)).contains(&elapsed) {
+        return None;
+    }
+    Some(elapsed as i64)
+}
 
 // ───────────────────────── 正規アドレス (~<name> / @<owner>~<name>) ─────────────────────────
 
@@ -492,12 +510,18 @@ impl FieldResonanceBuffer {
                         if let Some(seq) = cue.seq {
                             self.last_cue_seq = Some(self.last_cue_seq.unwrap_or(0).max(seq));
                         }
+                        let trimmed = cue.kind.trim();
+                        if trimmed.is_empty()
+                            || trimmed.len() > crate::burst_resonance::MAX_CUE_KIND_BYTES
+                        {
+                            return false;
+                        }
                         if cue.label.as_deref() == Some(DARK_NIGHT_CUE_LABEL) {
                             // 自分の Set の echo。ローカルではすでに光っている
                             false
                         } else {
                             self.live_cue = Some(LiveCue {
-                                kind: cue.kind,
+                                kind: trimmed.to_string(),
                                 at_time_us: local_now_us,
                             });
                             true
@@ -522,15 +546,12 @@ impl FieldResonanceBuffer {
             playing: p.playing,
         });
 
-        let beat = p.story_beat.filter(|b| b.is_finite() && *b >= 0.0);
-        let (Some(bpm), Some(beat), true) = (bpm, beat, p.playing) else {
-            self.time_origin_us = None;
-            return;
+        let elapsed_us = match (bpm, p.story_beat, p.playing) {
+            (Some(bpm), Some(beat), true) => valid_story_elapsed_us(bpm, beat),
+            _ => None,
         };
-        let elapsed = (beat * MICROS_PER_MINUTE / bpm).round();
-        let elapsed_us = if elapsed.is_finite() {
-            elapsed.min(i64::MAX as f64) as i64
-        } else {
+        let (Some(bpm), Some(elapsed_us)) = (bpm, elapsed_us) else {
+            self.time_origin_us = None;
             return;
         };
         let implied = TimeUs(local_now_us.0.saturating_sub(elapsed_us));
@@ -538,8 +559,8 @@ impl FieldResonanceBuffer {
         let reanchor = match (self.time_origin_us, prev) {
             (Some(origin), Some(prev)) => {
                 let bpm_changed = prev.bpm.is_none_or(|b| (b - bpm).abs() > 1e-9);
-                let drift = (i128::from(implied.0) - i128::from(origin.0)).abs();
-                !prev.playing || bpm_changed || drift > i128::from(PHASE_REANCHOR_TOLERANCE_US)
+                let drift = implied.0.abs_diff(origin.0);
+                !prev.playing || bpm_changed || drift > PHASE_REANCHOR_TOLERANCE_US
             }
             _ => true,
         };

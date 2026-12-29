@@ -322,3 +322,218 @@ fn req_win_004_ffi_standby_mac_camera_buffers_field_resonance_and_vision_light_p
         night_engine_free(eng);
     }
 }
+
+#[test]
+fn sec_f17_extreme_story_beat_never_overflows_i64_or_freezes_shader_elapsed_time() {
+    // Action: mem_1CiUUHMrLzdykKhENDyDdy (Audit F-17)
+    use night_ffi::{
+        night_engine_fill_camera_buffers, night_engine_new_standby,
+        night_engine_set_field_resonance,
+    };
+
+    unsafe {
+        let eng = night_engine_new_standby();
+        assert!(!eng.is_null());
+
+        // 1. Peer sends huge or f32-precision-freezing story_beat (1e20, 10_000_000 @ 120 BPM, 10_000 @ 1 BPM)
+        // -> must NOT freeze 120fps f32 shader time!
+        for (bpm, beat, t0) in [
+            (120.0, 1.0e20, 10.0),
+            (120.0, 10_000_000.0, 20.0),
+            (1.0, 10_000.0, 30.0),
+            (120.0, 64_800.0, 40.0), // exact 9h valid max boundary
+        ] {
+            night_engine_set_field_resonance(eng, true, 0.5, 0.8, bpm, true, true, beat, true, t0);
+            night_engine_advance_frame(eng, t0);
+            let mut u_a = [0u8; 256];
+            let mut r_a = [0u8; RIG_GPU_BUFFER_BYTES];
+            assert!(night_engine_fill_camera_buffers(
+                eng,
+                16.0 / 9.0,
+                u_a.as_mut_ptr(),
+                r_a.as_mut_ptr()
+            ));
+
+            night_engine_advance_frame(eng, t0 + (1.0 / 120.0));
+            let mut u_b = [0u8; 256];
+            let mut r_b = [0u8; RIG_GPU_BUFFER_BYTES];
+            assert!(night_engine_fill_camera_buffers(
+                eng,
+                16.0 / 9.0,
+                u_b.as_mut_ptr(),
+                r_b.as_mut_ptr()
+            ));
+            let t_a = f32::from_le_bytes(u_a[44..48].try_into().unwrap());
+            let t_b = f32::from_le_bytes(u_b[44..48].try_into().unwrap());
+            assert!(
+                t_b > t_a && t_b <= 40_000.0,
+                "120fps shader cam_up_time[3] must advance without f32 freeze for bpm={bpm}, beat={beat} (t_a={t_a}, t_b={t_b})"
+            );
+        }
+
+        // 2. Immediately following normal story_beat (0.0) must NEVER overflow signed i64 drift calculation
+        night_engine_set_field_resonance(eng, true, 0.5, 0.8, 120.0, true, true, 0.0, true, 50.0);
+        night_engine_advance_frame(eng, 50.0);
+
+        night_engine_free(eng);
+    }
+}
+
+#[test]
+fn sec_f20_ffi_dnvp_secret_rejects_unsigned_forged_and_replayed_packets_until_key_rotation() {
+    // Action: mem_1CiUUHMrLzdykKhENDyDdy (Audit F-20)
+    use night_core::DNVP_SIGNED_PACKET_BYTES;
+    use night_ffi::{night_engine_encode_dnvp, night_engine_set_dnvp_secret};
+
+    unsafe {
+        let tx = night_engine_new(false);
+        let rx = night_engine_new(true); // Story playing = true
+        let key = b"vision-pair-key-2026";
+        assert!(night_engine_set_dnvp_secret(tx, key.as_ptr(), key.len()));
+        assert!(night_engine_set_dnvp_secret(rx, key.as_ptr(), key.len()));
+
+        // 1. Unauthenticated 72B DNV\x01 packet with seq=99999 and flash_seq=1 must be rejected with ZERO state change!
+        let mut spoof_surface = ControlSurfaceState::new();
+        spoof_surface.blackout = true;
+        let spoof_v1 = DnvpPacket::from_live_state(
+            &spoof_surface,
+            &ResonanceInput::default(),
+            Some(7),
+            99_999,
+            1,
+        )
+        .to_bytes();
+        assert!(!night_engine_ingest_dnvp(
+            rx,
+            spoof_v1.as_ptr(),
+            spoof_v1.len(),
+            5.0
+        ));
+        assert!(!night_engine_is_remote_live(rx, 5.0));
+        assert!(
+            night_engine_is_story_playing(rx),
+            "rejected packet must not pause local Story playback"
+        );
+
+        // 2. Forged 88B DNV\x02 packet signed with wrong key must also be rejected without advancing last_remote_seq
+        let forged_v2 = DnvpPacket::from_live_state(
+            &spoof_surface,
+            &ResonanceInput::default(),
+            Some(7),
+            99_999,
+            1,
+        )
+        .to_signed_bytes(b"attacker-wrong-key")
+        .unwrap();
+        assert!(!night_engine_ingest_dnvp(
+            rx,
+            forged_v2.as_ptr(),
+            forged_v2.len(),
+            5.1
+        ));
+        assert!(!night_engine_is_remote_live(rx, 5.1));
+        assert!(night_engine_is_story_playing(rx));
+
+        // 3. Legitimate Mac packets seq=10 and seq=11 are accepted!
+        night_engine_select_pattern(tx, 3);
+        let mut signed_10 = [0u8; DNVP_SIGNED_PACKET_BYTES];
+        let written_10 =
+            night_engine_encode_dnvp(tx, 10, 1, signed_10.as_mut_ptr(), signed_10.len());
+        assert_eq!(written_10, DNVP_SIGNED_PACKET_BYTES);
+        assert!(night_engine_ingest_dnvp(
+            rx,
+            signed_10.as_ptr(),
+            written_10,
+            5.2
+        ));
+        assert!(night_engine_is_remote_live(rx, 5.2));
+        assert_eq!(night_engine_active_pattern_index(rx), 3);
+
+        night_engine_select_pattern(tx, 4);
+        let mut signed_11 = [0u8; DNVP_SIGNED_PACKET_BYTES];
+        let written_11 =
+            night_engine_encode_dnvp(tx, 11, 2, signed_11.as_mut_ptr(), signed_11.len());
+        assert!(night_engine_ingest_dnvp(
+            rx,
+            signed_11.as_ptr(),
+            written_11,
+            5.3
+        ));
+        assert_eq!(night_engine_active_pattern_index(rx), 4);
+
+        // 4. Captured signed packets (seq=10 or duplicate seq=11) replayed while live, AFTER advance_frame >2.5s timeout,
+        // AND AFTER set_story_playing(true) MUST ALL be rejected!
+        assert!(!night_engine_ingest_dnvp(
+            rx,
+            signed_11.as_ptr(),
+            written_11,
+            5.35
+        ));
+        assert!(!night_engine_ingest_dnvp(
+            rx,
+            signed_10.as_ptr(),
+            written_10,
+            5.4
+        ));
+        night_engine_advance_frame(rx, 5.5);
+        // Simulate real visionOS 90fps render loop crossing >2.5s remote idle timeout:
+        night_engine_advance_frame(rx, 12.0);
+        assert!(!night_engine_is_remote_live(rx, 12.0));
+        assert!(!night_engine_ingest_dnvp(
+            rx,
+            signed_10.as_ptr(),
+            written_10,
+            12.01
+        ));
+        assert!(!night_engine_ingest_dnvp(
+            rx,
+            signed_11.as_ptr(),
+            written_11,
+            12.02
+        ));
+        // Simulate user pressing Story Play, followed by replay attempt:
+        night_ffi::night_engine_set_story_playing(rx, true, 12.05);
+        assert!(!night_engine_ingest_dnvp(
+            rx,
+            signed_11.as_ptr(),
+            written_11,
+            12.06
+        ));
+        assert!(
+            night_engine_is_story_playing(rx),
+            "replayed packet after Story Play must be rejected and leave Story playing"
+        );
+        assert_eq!(
+            night_engine_active_pattern_index(rx),
+            4,
+            "replayed older packet must not roll back pattern or re-trigger flash"
+        );
+
+        // 5. Rotating pairing key resets monotonic seq floor so a freshly paired sender starting at seq=1 succeeds!
+        let rotated = b"vision-rotated-key-2026";
+        assert!(night_engine_set_dnvp_secret(
+            tx,
+            rotated.as_ptr(),
+            rotated.len()
+        ));
+        assert!(night_engine_set_dnvp_secret(
+            rx,
+            rotated.as_ptr(),
+            rotated.len()
+        ));
+        night_engine_select_pattern(tx, 1);
+        let mut signed_fresh = [0u8; DNVP_SIGNED_PACKET_BYTES];
+        let written_fresh =
+            night_engine_encode_dnvp(tx, 1, 1, signed_fresh.as_mut_ptr(), signed_fresh.len());
+        assert!(night_engine_ingest_dnvp(
+            rx,
+            signed_fresh.as_ptr(),
+            written_fresh,
+            13.0
+        ));
+        assert_eq!(night_engine_active_pattern_index(rx), 1);
+
+        night_engine_free(tx);
+        night_engine_free(rx);
+    }
+}

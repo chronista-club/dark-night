@@ -2,6 +2,7 @@ import Combine
 import Darwin
 import Foundation
 import QuartzCore
+import Security
 
 final class BunkerAppModel: ObservableObject {
     static let patternLabels: [String] = [
@@ -25,6 +26,8 @@ final class BunkerAppModel: ObservableObject {
     @Published var ceilingIntensity: Float = 0.75
     @Published var accentMix: Float = 0.70
     @Published var exposureScale: Float = 0.78
+    @Published var isRemoteSyncEnabled: Bool = false
+    @Published var remoteSyncToken: String
     @Published var isRemoteLive: Bool = false
     @Published var localAddressHint: String = "UDP :7889"
 
@@ -37,18 +40,23 @@ final class BunkerAppModel: ObservableObject {
     init() {
         let initialLanguage = AppLanguage.loadPersisted()
         let initialDemo = (UserDefaults.standard.object(forKey: AppLanguage.demoPulseKey) as? Bool) ?? true
+        let initialToken = Self.generateRandomHexToken() ?? ""
         self.language = initialLanguage
         self.isDemoPulseEnabled = initialDemo
+        self.remoteSyncToken = initialToken
         self.bootMediaTime = CACurrentMediaTime()
         self.engine = night_engine_new(true)
         if let eng = self.engine {
             night_engine_set_exposure_scale(eng, 0.78)
             night_engine_set_demo_enabled(eng, initialDemo)
+            if initialToken.count >= 16 {
+                _ = Self.applyEngineDnvpSecretLocked(engine: eng, token: initialToken)
+            }
             self.storyDurationSec = night_engine_story_duration_sec(eng)
             self.ceilingIntensity = night_engine_effective_knob(eng, 1)
             self.accentMix = night_engine_effective_knob(eng, 3)
         }
-        setupUdpSocket(port: 7889)
+        // F-20: Remote UDP sync defaults to OFF on startup; socket binds only when user explicitly enables it.
         self.localAddressHint = Self.detectLocalIPv4().map { "\($0):7889" } ?? "UDP :7889"
 
         self.uiTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
@@ -170,6 +178,60 @@ final class BunkerAppModel: ObservableObject {
         lock.unlock()
     }
 
+    func setRemoteSyncEnabled(_ enabled: Bool) {
+        guard isRemoteSyncEnabled != enabled else { return }
+        if enabled {
+            var activeToken = remoteSyncToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            if activeToken.count < 16 {
+                guard let fresh = Self.generateRandomHexToken() else {
+                    isRemoteSyncEnabled = false
+                    return
+                }
+                activeToken = fresh
+            }
+            if activeToken != remoteSyncToken {
+                remoteSyncToken = activeToken
+            }
+            lock.lock()
+            guard let eng = engine,
+                  Self.applyEngineDnvpSecretLocked(engine: eng, token: activeToken)
+            else {
+                isRemoteSyncEnabled = false
+                lock.unlock()
+                return
+            }
+            if udpSocketFd < 0 {
+                setupUdpSocket(port: 7889)
+            }
+            isRemoteSyncEnabled = udpSocketFd >= 0
+            lock.unlock()
+        } else {
+            lock.lock()
+            if udpSocketFd >= 0 {
+                Darwin.close(udpSocketFd)
+                udpSocketFd = -1
+            }
+            isRemoteSyncEnabled = false
+            lock.unlock()
+        }
+        refreshPublishedState()
+    }
+
+    func rotateRemoteSyncToken() {
+        guard let next = Self.generateRandomHexToken() else { return }
+        lock.lock()
+        let applied: Bool
+        if let eng = engine {
+            applied = Self.applyEngineDnvpSecretLocked(engine: eng, token: next)
+        } else {
+            applied = false
+        }
+        lock.unlock()
+        if applied {
+            remoteSyncToken = next
+        }
+    }
+
     /// Called once per XR frame on the CompositorServices render thread.
     func stepSimulationFrame(atElapsedSec nowSec: Double) {
         lock.lock()
@@ -251,13 +313,16 @@ final class BunkerAppModel: ObservableObject {
     private func drainUdpPacketsLocked(engine: OpaquePointer, nowSec: Double) {
         guard udpSocketFd >= 0 else { return }
         var buf = [UInt8](repeating: 0, count: 128)
-        while true {
+        for _ in 0..<64 {
             let n = buf.withUnsafeMutableBytes { raw -> ssize_t in
                 guard let base = raw.baseAddress else { return -1 }
                 return Darwin.recv(udpSocketFd, base, raw.count, 0)
             }
-            if n < 72 {
+            if n < 0 {
                 break
+            }
+            if n != 88 {
+                continue
             }
             buf.withUnsafeBufferPointer { ptr in
                 if let base = ptr.baseAddress {
@@ -265,6 +330,21 @@ final class BunkerAppModel: ObservableObject {
                 }
             }
         }
+    }
+
+    @discardableResult
+    private static func applyEngineDnvpSecretLocked(engine: OpaquePointer, token: String) -> Bool {
+        let utf8 = Array(token.utf8)
+        return utf8.withUnsafeBufferPointer { ptr in
+            night_engine_set_dnvp_secret(engine, ptr.baseAddress, ptr.count)
+        }
+    }
+
+    private static func generateRandomHexToken() -> String? {
+        var bytes = [UInt8](repeating: 0, count: 16)
+        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        guard status == errSecSuccess else { return nil }
+        return bytes.map { String(format: "%02x", $0) }.joined()
     }
 
     private static func detectLocalIPv4() -> String? {

@@ -1,5 +1,7 @@
-//! Apple Vision Pro (`visionOS`) 向けの 6DoF 非対称ステレオ投影・`DNVP` 72-byte 同期パケット。
-//! Action: `mem_1ChfL19xRwj9Jhkr6B8XEs`
+//! Apple Vision Pro (`visionOS`) 向けの 6DoF 非対称ステレオ投影・`DNVP` UDP 同期パケット（v1: 72B / v2: 88B HMAC-SHA256）。
+//! Action: `mem_1ChfL19xRwj9Jhkr6B8XEs`, `mem_1CiUUHMrLzdykKhENDyDdy`
+
+use sha2::{Digest, Sha256};
 
 use crate::eval::{ResonanceInput, TimeUs};
 use crate::rig::BunkerRigGpuBuffer;
@@ -7,7 +9,40 @@ use crate::surface::{ControlSurfaceState, Lpd8Knob};
 use crate::uniforms::BunkerGpuUniforms;
 
 pub const DNVP_PACKET_BYTES: usize = 72;
+pub const DNVP_AUTH_TAG_BYTES: usize = 16;
+pub const DNVP_SIGNED_PACKET_BYTES: usize = DNVP_PACKET_BYTES + DNVP_AUTH_TAG_BYTES;
 const DNVP_MAGIC: [u8; 4] = [b'D', b'N', b'V', 1];
+const DNVP_SIGNED_MAGIC: [u8; 4] = [b'D', b'N', b'V', 2];
+
+fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    let mut block_key = [0u8; 64];
+    if key.len() > 64 {
+        let hashed = Sha256::digest(key);
+        block_key[..32].copy_from_slice(&hashed);
+    } else {
+        block_key[..key.len()].copy_from_slice(key);
+    }
+
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5Cu8; 64];
+    for i in 0..64 {
+        ipad[i] ^= block_key[i];
+        opad[i] ^= block_key[i];
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(msg);
+    let inner_digest = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_digest);
+    let out = outer.finalize();
+    let mut mac = [0u8; 32];
+    mac.copy_from_slice(&out);
+    mac
+}
 
 const ALL_KNOBS: [Lpd8Knob; 8] = [
     Lpd8Knob::CeilingIntensity,
@@ -266,5 +301,71 @@ impl DnvpPacket {
             cue_at_time_us: cue_at,
         };
         (res, self.pattern_index)
+    }
+
+    pub fn to_signed_bytes(&self, secret: &[u8]) -> Option<[u8; DNVP_SIGNED_PACKET_BYTES]> {
+        if secret.is_empty() {
+            return None;
+        }
+        let mut out = [0u8; DNVP_SIGNED_PACKET_BYTES];
+        let body = self.to_bytes();
+        out[0..DNVP_PACKET_BYTES].copy_from_slice(&body);
+        out[0..4].copy_from_slice(&DNVP_SIGNED_MAGIC);
+        let mac = hmac_sha256(secret, &out[0..DNVP_PACKET_BYTES]);
+        out[DNVP_PACKET_BYTES..DNVP_SIGNED_PACKET_BYTES]
+            .copy_from_slice(&mac[..DNVP_AUTH_TAG_BYTES]);
+        Some(out)
+    }
+
+    pub fn from_signed_bytes(bytes: &[u8], secret: &[u8]) -> Option<Self> {
+        if secret.is_empty()
+            || bytes.len() != DNVP_SIGNED_PACKET_BYTES
+            || bytes[0..4] != DNVP_SIGNED_MAGIC
+        {
+            return None;
+        }
+        let expected = hmac_sha256(secret, &bytes[0..DNVP_PACKET_BYTES]);
+        let provided = &bytes[DNVP_PACKET_BYTES..DNVP_SIGNED_PACKET_BYTES];
+        let diff = expected[..DNVP_AUTH_TAG_BYTES]
+            .iter()
+            .zip(provided.iter())
+            .fold(0u8, |acc, (&a, &b)| acc | (a ^ b));
+        if diff != 0 {
+            return None;
+        }
+        let mut v1 = [0u8; DNVP_PACKET_BYTES];
+        v1.copy_from_slice(&bytes[0..DNVP_PACKET_BYTES]);
+        v1[0..4].copy_from_slice(&DNVP_MAGIC);
+        Self::from_bytes(&v1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hmac_sha256;
+
+    #[test]
+    fn hmac_sha256_matches_rfc4231_test_case_2_and_long_key_case_6() {
+        // RFC 4231 Test Case 2: Key = "Jefe", Data = "what do ya want for nothing?"
+        let mac = hmac_sha256(b"Jefe", b"what do ya want for nothing?");
+        let expected: [u8; 32] = [
+            0x5b, 0xdc, 0xc1, 0x46, 0xbf, 0x60, 0x75, 0x4e, 0x6a, 0x04, 0x24, 0x26, 0x08, 0x95,
+            0x75, 0xc7, 0x5a, 0x00, 0x3f, 0x08, 0x9d, 0x27, 0x39, 0x83, 0x9d, 0xec, 0x58, 0xb9,
+            0x64, 0xec, 0x38, 0x43,
+        ];
+        assert_eq!(mac, expected);
+
+        // RFC 4231 Test Case 6: Key = 131 bytes of 0xaa (> 64-byte block size)
+        let long_key = [0xaau8; 131];
+        let mac6 = hmac_sha256(
+            &long_key,
+            b"Test Using Larger Than Block-Size Key - Hash Key First",
+        );
+        let expected6: [u8; 32] = [
+            0x60, 0xe4, 0x31, 0x59, 0x1e, 0xe0, 0xb6, 0x7f, 0x0d, 0x8a, 0x26, 0xaa, 0xcb, 0xf5,
+            0xb7, 0x7f, 0x8e, 0x0b, 0xc6, 0x21, 0x37, 0x28, 0xc5, 0x14, 0x05, 0x46, 0x04, 0x0f,
+            0x0e, 0xe3, 0x7f, 0x54,
+        ];
+        assert_eq!(mac6, expected6);
     }
 }
