@@ -200,3 +200,121 @@ fn req_m2b_002_tracks_outbound_camera_lighting_and_eye_contact_cue_diffs() {
         "negative age after clock rewind must not freeze Flash or ReleaseOverrides"
     );
 }
+
+#[test]
+fn sec_f16_rejects_extreme_timeus_clock_poisoning_seq_rewind_and_caps_cue_kind() {
+    // Action: mem_1CiUUHMrLzdykKhENDyDdy (Audit F-16)
+    let timeline = BurstTimeline {
+        tempo: None,
+        beat_origin: 0,
+        time_origin_us: TimeUs(1_000_000),
+    };
+    let mut buf = TimedResonanceBuffer::new(timeline, TimeUs(10_000));
+
+    // 1. Extreme TimeUs(i64::MAX / i64::MIN) in Free-Time .energy/.pulse AND .timeline must NOT poison playhead_at or timeline_rev
+    buf.schedule_update(
+        BurstSlotUpdate {
+            slot: ".timeline".to_string(),
+            entry: BurstSlotValue {
+                rev: 99,
+                at_time_us: TimeUs(i64::MAX),
+                at_beats: 0,
+                value: json!({ "tempo": null, "beat_origin": 0, "time_origin_us": 9_000_000 }),
+            },
+        },
+        TimeUs(15_000),
+    );
+    assert_eq!(
+        buf.sample_at(TimeUs(15_000)).time_origin_us,
+        TimeUs(1_000_000),
+        ".timeline update with extreme entry.at_time_us must be rejected without updating timeline"
+    );
+
+    buf.schedule_update(
+        BurstSlotUpdate {
+            slot: ".energy".to_string(),
+            entry: BurstSlotValue {
+                rev: 1,
+                at_time_us: TimeUs(i64::MAX),
+                at_beats: 0,
+                value: json!({ "rms": 0.9, "peak": 1.0 }),
+            },
+        },
+        TimeUs(20_000),
+    );
+    let r_after_max = buf.sample_at(TimeUs(20_000));
+    assert_eq!(
+        r_after_max.playhead_time_us,
+        TimeUs(1_010_000),
+        "TimeUs(i64::MAX) must be rejected without poisoning server_anchor_us"
+    );
+
+    // Even at the exact MAX_VALID_TIME_US (i64::MAX / 2) boundary, a Free-Time .energy jump must NOT freeze playhead_at
+    buf.schedule_update(
+        BurstSlotUpdate {
+            slot: ".energy".to_string(),
+            entry: BurstSlotValue {
+                rev: 2,
+                at_time_us: TimeUs(i64::MAX / 2),
+                at_beats: 0,
+                value: json!({ "rms": 0.9, "peak": 1.0 }),
+            },
+        },
+        TimeUs(25_000),
+    );
+    assert_eq!(
+        buf.playhead_at(TimeUs(25_000)),
+        TimeUs(1_015_000),
+        "TimeUs(i64::MAX / 2) Free-Time jump must not clamp-freeze playhead_at"
+    );
+
+    // 2. Valid audio chunk seq=10 anchors playhead; stale seq=9 with huge gap or extreme begin_time_us must NOT re-anchor
+    let valid_chunk = encode_test_s24_chunk(10, 5_000_000, 48_000, &[1_000_000, -1_000_000]);
+    assert!(buf.ingest_audio_chunk(&valid_chunk, TimeUs(30_000)));
+    assert_eq!(buf.playhead_at(TimeUs(30_000)), TimeUs(5_000_000));
+
+    let stale_rewind_chunk = encode_test_s24_chunk(9, 25_000_000, 48_000, &[1_000_000, -1_000_000]);
+    assert!(!buf.ingest_audio_chunk(&stale_rewind_chunk, TimeUs(35_000)));
+    assert_eq!(
+        buf.playhead_at(TimeUs(35_000)),
+        TimeUs(5_005_000),
+        "stale audio chunk (seq <= prev_seq) must not re-anchor playhead even when gap > 1s"
+    );
+
+    let extreme_chunk = encode_test_s24_chunk(11, i64::MAX, 48_000, &[1_000_000, -1_000_000]);
+    assert!(!buf.ingest_audio_chunk(&extreme_chunk, TimeUs(40_000)));
+    assert_eq!(buf.playhead_at(TimeUs(40_000)), TimeUs(5_010_000));
+
+    // 3. Overlong .cue kind (> 64B) and unknown Audience presence.<sub>.* slots must be ignored
+    for i in 0..500 {
+        buf.schedule_update(
+            BurstSlotUpdate {
+                slot: format!("presence.guest.{i}"),
+                entry: BurstSlotValue {
+                    rev: 1,
+                    at_time_us: TimeUs(5_010_000),
+                    at_beats: 0,
+                    value: json!({ "blob": "x".repeat(512) }),
+                },
+            },
+            TimeUs(40_000),
+        );
+    }
+    buf.schedule_update(
+        BurstSlotUpdate {
+            slot: ".cue".to_string(),
+            entry: BurstSlotValue {
+                rev: 2,
+                at_time_us: TimeUs(5_010_000),
+                at_beats: 0,
+                value: json!({ "kind": "A".repeat(256) }),
+            },
+        },
+        TimeUs(40_000),
+    );
+    let r_capped = buf.sample_at(TimeUs(40_000));
+    assert_eq!(
+        r_capped.cue_kind, None,
+        "overlong >64B .cue kind must be rejected"
+    );
+}

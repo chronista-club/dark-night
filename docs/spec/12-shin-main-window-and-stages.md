@@ -6,7 +6,7 @@
 
 ## Abstract
 
-`DarkNight.app`（macOS 版）のメインウィンドウを、従来のフルスクリーン自動再生 3D ウィンドウから、`Ladyland` と共通の `SwiftUI + CreoUI`（`CUEdgeShell` / `CURail` / 8 `CreoTheme` / 3 言語 `en`・`ja`・`de`）による **5 動詞ステージ構成（`Compose` / `Play` / `Mix` / `Edit` / `Produce`）** へ刷新する。
+`DarkNight.app`（macOS 版）のメインウィンドウを、従来のフルスクリーン自動再生 3D ウィンドウから、`Ladyland` と共通の `SwiftUI + CreoUI`（`CUEdgeShell` / `CURail` / 6 ファミリー・12 `CreoTheme` / 3 言語 `en`・`ja`・`de`）による **5 動詞ステージ構成（`Compose` / `Play` / `Mix` / `Edit` / `Produce`）** へ刷新する。
 起動時は **1stView = `Compose`** が **静止状態**（Story 自動再生 OFF・`Demo:124BPM` 既定 OFF）で立ち上がり、Principal 接続である **`club-field`（既定 `[::1]:7879`、`presence.List` により手元 `~hq` 等へ自動追従）** への `ConnectedSlave` 双方向 SSOT 同期を通じて、独立した空間演奏楽器としての構図 X 直交 Node Flow を Center 中央に提示する。
 
 ## Motivation

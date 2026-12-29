@@ -594,3 +594,62 @@ fn req_fld_003_planner_per_slot_absorption_preserves_unabsorbed_local_override_d
     assert_eq!(items[0].slot, VISION_LIGHT_SLOT);
     assert!((items[0].value["ceiling"].as_f64().unwrap() - 4.75).abs() < 1e-6);
 }
+
+#[test]
+fn sec_f17_field_resonance_bounds_story_elapsed_time_for_120fps_f32_shader_precision() {
+    use night_core::derive_bunker_uniforms;
+
+    let bp = bunker();
+    let surface = ControlSurfaceState::new();
+    let mut buf = FieldResonanceBuffer::new();
+
+    // 1. Over-cap elapsed durations (e.g. 10,000,000 beats @ 120 BPM = 5e6 s, or 10,000 beats @ 1 BPM = 6e5 s)
+    // would degrade f32 shader time ULP >= 0.06s..64s and freeze 120fps animation; they must not anchor time_origin_us.
+    for (rev, payload) in [
+        (
+            1_u64,
+            br#"{"bpm":120.0,"playing":true,"story_beat":10000000.0}"#.as_slice(),
+        ),
+        (
+            2_u64,
+            br#"{"bpm":1.0,"playing":true,"story_beat":10000.0}"#.as_slice(),
+        ),
+    ] {
+        assert!(buf.apply_slot_update(PULSE_SLOT, rev, payload, TimeUs(10_000_000)));
+        let r_a = buf.sample_at(TimeUs(10_000_000));
+        let r_b = buf.sample_at(TimeUs(10_008_333)); // +1 frame @ 120fps
+        assert_eq!(r_a.time_origin_us, TimeUs(0));
+        let u_a = derive_bunker_uniforms(&bp, &surface, &r_a, 16.0 / 9.0);
+        let u_b = derive_bunker_uniforms(&bp, &surface, &r_b, 16.0 / 9.0);
+        assert!(
+            u_b.cam_up_time[3] > u_a.cam_up_time[3],
+            "120fps shader time must advance smoothly when excessive story_beat is rejected"
+        );
+    }
+
+    // 2. Exact 9-hour boundary (32,400 s: 64,800 beats @ 120 BPM and 540 beats @ 1 BPM) is accepted
+    // AND maintains < 2ms f32 ULP so every 120fps frame (8.333ms) strictly advances cam_up_time[3].
+    for (rev, payload) in [
+        (
+            3_u64,
+            br#"{"bpm":120.0,"playing":true,"story_beat":64800.0}"#.as_slice(),
+        ),
+        (
+            4_u64,
+            br#"{"bpm":1.0,"playing":true,"story_beat":540.0}"#.as_slice(),
+        ),
+    ] {
+        assert!(buf.apply_slot_update(PULSE_SLOT, rev, payload, TimeUs(10_000_000)));
+        let r_a = buf.sample_at(TimeUs(10_000_000));
+        let r_b = buf.sample_at(TimeUs(10_008_333));
+        assert_ne!(r_a.time_origin_us, TimeUs(0));
+        let u_a = derive_bunker_uniforms(&bp, &surface, &r_a, 16.0 / 9.0);
+        let u_b = derive_bunker_uniforms(&bp, &surface, &r_b, 16.0 / 9.0);
+        assert!(
+            u_b.cam_up_time[3] > u_a.cam_up_time[3],
+            "120fps shader time must strictly advance at 9-hour max story_elapsed_us boundary (t_a={}, t_b={})",
+            u_a.cam_up_time[3],
+            u_b.cam_up_time[3]
+        );
+    }
+}

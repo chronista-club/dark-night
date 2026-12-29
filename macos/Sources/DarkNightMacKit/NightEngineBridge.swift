@@ -270,14 +270,36 @@ public final class NightEngineBridge {
     }
 
     public static let dnvpPacketBytes = 72
+    public static let dnvpSignedPacketBytes = 88
+
+    @discardableResult
+    public func setDnvpSecret(_ token: String) -> Bool {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return night_engine_set_dnvp_secret(self.ptr, nil, 0)
+        }
+        let utf8 = Array(trimmed.utf8)
+        return utf8.withUnsafeBufferPointer { buf in
+            night_engine_set_dnvp_secret(self.ptr, buf.baseAddress, buf.count)
+        }
+    }
 
     public func encodeDNVP(seq: UInt64, flashSeq: UInt8) -> Data? {
-        var buf = [UInt8](repeating: 0, count: Self.dnvpPacketBytes)
+        var buf = [UInt8](repeating: 0, count: Self.dnvpSignedPacketBytes)
         let written = buf.withUnsafeMutableBufferPointer { ptr in
             night_engine_encode_dnvp(self.ptr, seq, flashSeq, ptr.baseAddress, ptr.count)
         }
-        guard written == Self.dnvpPacketBytes else { return nil }
-        return Data(buf)
+        guard written == Self.dnvpPacketBytes || written == Self.dnvpSignedPacketBytes else {
+            return nil
+        }
+        return Data(buf.prefix(written))
+    }
+
+    public func ingestDNVP(_ data: Data, nowSec: Double) -> Bool {
+        data.withUnsafeBytes { raw in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
+            return night_engine_ingest_dnvp(self.ptr, base, data.count, nowSec)
+        }
     }
 
     // MARK: - Gear VM FFI (Arturia MiniLab mkII & AKAI LPD8 mk2)

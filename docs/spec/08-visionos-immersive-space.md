@@ -7,7 +7,7 @@
 ## Abstract
 
 `DarkNight` の最優先出力ターゲットである **Apple Vision Pro (`visionOS`)** 向けに、`CompositorServices` + 生 Metal + Rust `night-ffi`（`night-core` + `night-script` Luau エンジン内蔵）による等身大 **Full Immersive Space** アプリケーションを構築する。
-単体起動のみで [showcase_32s.kdl](../../stories/showcase_32s.kdl) および全 8 種の `.luau` パターンを頭上 4.6m の実寸地下バンカー空間として 90/96fps 両眼ステレオ体験できるほか、Mac 側 `dark-night --vision-target <IP:7889>` からの低遅延 UDP ミラーパケット（`DNVP`）を受信して実機 `AKAI LPD8 mk2` 演奏および `floor-burst` 共鳴とリアルタイム連動できるハイブリッド構成を提供する。
+単体起動のみで [showcase_32s.kdl](../../stories/showcase_32s.kdl) および全 8 種の `.luau` パターンを頭上 4.6m の実寸地下バンカー空間として 90/96fps 両眼ステレオ体験できるほか、Vision Pro 側で `Mac Remote Sync`（既定 OFF）を有効化して発行されるペアリング鍵を用い、Mac 側 `DarkNight for Mac` または `dark-night --vision-target <IP:7889> --vision-token <KEY>` からの低遅延・認証付き UDP ミラーパケット（`DNVP v2` 88B HMAC-SHA256）を受信して実機 MIDI 演奏および `club-field` / `floor-burst` 共鳴とリアルタイム連動できるハイブリッド構成を提供する。
 
 ## Motivation
 
@@ -26,8 +26,8 @@
   - `shaders/bunker_scene.slang` に Vision Pro Reprojection 用のハードウェア深度出力エントリ `fsMainStereo`（`SV_Target` + `SV_Depth`）を追加（既存デスクトップ `fsMain` と実装を完全共有）。
 - **C ABI ブリッジクレート `crates/night-ffi`**:
   - `night-core` + `night-script` + 同梱 `.kdl` / `.luau` アセットを内包し、`aarch64-apple-visionos` / `aarch64-apple-visionos-sim` 静的ライブラリ（`libnight_ffi.a`）として公開。
-- **Mac → Vision Pro 低遅延 UDP 同期 (`DNVP` 72-byte パケット)**:
-  - `dark-night --vision-target <HOST:PORT>` で Mac 側の LPD8 ノブ・パッド状態、選択中パターン、および `floor-burst` 共鳴（`rms` / `peak` / `bpm` / `cue`）を Vision Pro へリアルタイム送出。
+- **Mac → Vision Pro 低遅延・認証付き UDP 同期 (`DNVP v2` 88-byte HMAC-SHA256 パケット)**:
+  - Vision Pro 側の `Mac Remote Sync`（既定 OFF）を明示有効化して発行される 128-bit CSPRNG ペアリング鍵を用い、`DarkNight for Mac`（`Produce` ステージで設定し `Play` / `Edit` ステージ描画ループで送出）または `dark-night --vision-target <HOST:PORT> --vision-token <KEY>` から Mac 側の MIDI 演奏状態、選択中パターン、および `club-field` / `floor-burst` 共鳴（`rms` / `peak` / `bpm` / `cue`）を Vision Pro へ認証付きリアルタイム送出。
 - **`visionos/` ネイティブアプリ (`CompositorServices` + SwiftUI ランチャー)**:
   - ランチャー Window（Immersive Space 入退室、Story Play/Pause/Rewind、8 パターン選択、Micro-OLED 用マスターディマー調整、UDP リモート同期ステータス表示）
   - `CompositorServices` `ImmersiveSpace`（`WorldTrackingProvider` 6DoF トラッキング + 両眼ステレオ 2 パス HDR 描画 + `depth32Float` 出力）
@@ -46,7 +46,7 @@
 
 ### REQ-M3-002: `night-ffi` C ABI と Mac ⇄ Vision Pro `DNVP` パケット往復
 **Acceptance Criteria:**
-- [x] `night-ffi` ライフサイクル（生成・Story 進行・パターン切替・ディマー操作・`DNVP` パケット適用・両眼バッファ書き出し・破棄）が安全性テストを通過し、`aarch64-apple-visionos-sim` および `aarch64-apple-visionos` 向けに静的リンク可能にビルドできる。
+- [x] `night-ffi` ライフサイクル（生成・Story 進行・パターン切替・ディマー操作・`DNVP v2` 88B HMAC-SHA256 署名検証およびリプレイ拒否・両眼バッファ書き出し・破棄）が安全性テストを通過し、`aarch64-apple-visionos-sim` および `aarch64-apple-visionos` 向けに静的リンク可能にビルドできる。
 
 ### REQ-M3-003: `visionOS` アプリビルドと Simulator / 実機空間検証
 **Acceptance Criteria:**
@@ -56,3 +56,4 @@
 ## Status log
 
 - 2026-12-04: 初版作成（`mem_1ChfL19xRwj9Jhkr6B8XEs` に基づく Apple Vision Pro M3 仕様）。
+- 2026-12-29: L4 防御強化反映（`mem_1CiUUHMrLzdykKhENDyDdy`, F-20 — `Mac Remote Sync` の起動時既定 OFF 化と 88-byte `DNVP v2` HMAC-SHA256 ペアリング認証・単調 `seq` リプレイ防御へ更新）。

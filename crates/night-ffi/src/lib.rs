@@ -5,12 +5,13 @@ use std::slice;
 
 use night_core::{
     BunkerGpuUniforms, BunkerRigGpuBuffer, CEILING_OVERVIEW_RGB_BYTES, ControlSurfaceState,
-    DNVP_PACKET_BYTES, DnvpPacket, EyeViewPose, FieldLightDirective, FieldVisionDirective,
-    GearControlEvent, Lpd8InputEvent, Lpd8Knob, Lpd8MidiMapper, Lpd8Pad, MiniLabVm,
-    RIG_GPU_BUFFER_BYTES, ResonanceInput, SceneRigState, SpaceBlueprint, SpacePatchOutcome,
-    StoryPlayer, StorySpec, TimeUs, apply_gear_event_to_surface, apply_lpd8_event_to_surface,
-    apply_vision_directive, derive_ceiling_overview_srgb_112, derive_logical_pad_colors,
-    derive_minilab_pad_colors, encode_lpd8_led_sysex, resolve_effective_resonance,
+    DNVP_PACKET_BYTES, DNVP_SIGNED_PACKET_BYTES, DnvpPacket, EyeViewPose, FieldLightDirective,
+    FieldVisionDirective, GearControlEvent, Lpd8InputEvent, Lpd8Knob, Lpd8MidiMapper, Lpd8Pad,
+    MAX_CUE_KIND_BYTES, MiniLabVm, RIG_GPU_BUFFER_BYTES, ResonanceInput, SceneRigState,
+    SpaceBlueprint, SpacePatchOutcome, StoryPlayer, StorySpec, TimeUs, apply_gear_event_to_surface,
+    apply_lpd8_event_to_surface, apply_vision_directive, derive_ceiling_overview_srgb_112,
+    derive_logical_pad_colors, derive_minilab_pad_colors, encode_lpd8_led_sysex,
+    resolve_effective_resonance, valid_story_elapsed_us,
 };
 use night_script::PatternBank;
 
@@ -101,6 +102,7 @@ pub struct NightVisionEngine {
     demo_enabled: bool,
     exposure_scale: f32,
     last_cue: Option<(String, TimeUs)>,
+    dnvp_secret: Option<Vec<u8>>,
     last_remote_at_sec: Option<f64>,
     last_remote_seq: Option<u64>,
     was_remote_live: bool,
@@ -194,6 +196,7 @@ impl NightVisionEngine {
             demo_enabled,
             exposure_scale,
             last_cue: None,
+            dnvp_secret: None,
             last_remote_at_sec: None,
             last_remote_seq: None,
             was_remote_live: false,
@@ -259,7 +262,9 @@ impl NightVisionEngine {
         } else {
             if self.was_remote_live {
                 self.was_remote_live = false;
-                self.last_remote_seq = None;
+                if self.dnvp_secret.is_none() {
+                    self.last_remote_seq = None;
+                }
                 self.surface.clear_manual_overrides();
                 self.minilab_telemetry.pitch_bend = 0.0;
                 self.surface.blackout = false;
@@ -401,7 +406,9 @@ pub unsafe extern "C" fn night_engine_set_story_playing(
     let now_us = sec_to_time_us(now_sec);
     if playing {
         eng.last_remote_at_sec = None;
-        eng.last_remote_seq = None;
+        if eng.dnvp_secret.is_none() {
+            eng.last_remote_seq = None;
+        }
         eng.was_remote_live = false;
         eng.surface.clear_manual_overrides();
         eng.minilab_telemetry.pitch_bend = 0.0;
@@ -558,6 +565,38 @@ pub unsafe extern "C" fn night_engine_release_overrides(
         .hit_pad(Lpd8Pad::ReleaseOverrides, sec_to_time_us(now_sec));
 }
 
+/// Configures or clears the shared HMAC-SHA256 pairing secret for `DNVP v2` (88-byte) sync.
+/// Passing `secret_len == 0` clears the secret (reverting to unauthenticated 72B v1 for local unit tests).
+///
+/// # Safety
+/// `engine` must be null or a valid mutable pointer; when `secret_len > 0`, `secret_bytes` must reference `secret_len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn night_engine_set_dnvp_secret(
+    engine: *mut NightVisionEngine,
+    secret_bytes: *const u8,
+    secret_len: usize,
+) -> bool {
+    let Some(eng) = (unsafe { engine.as_mut() }) else {
+        return false;
+    };
+    if secret_len == 0 {
+        if eng.dnvp_secret.is_some() {
+            eng.last_remote_seq = None;
+        }
+        eng.dnvp_secret = None;
+        return true;
+    }
+    if secret_bytes.is_null() || secret_len > 256 {
+        return false;
+    }
+    let raw = unsafe { slice::from_raw_parts(secret_bytes, secret_len) };
+    if eng.dnvp_secret.as_deref() != Some(raw) {
+        eng.dnvp_secret = Some(raw.to_vec());
+        eng.last_remote_seq = None;
+    }
+    true
+}
+
 /// # Safety
 /// `engine` must be valid, and `bytes` must reference `len` readable bytes when non-null.
 #[unsafe(no_mangle)]
@@ -567,22 +606,41 @@ pub unsafe extern "C" fn night_engine_ingest_dnvp(
     len: usize,
     now_sec: f64,
 ) -> bool {
-    if engine.is_null() || bytes.is_null() || len < night_core::DNVP_PACKET_BYTES {
+    if engine.is_null() || bytes.is_null() || len < DNVP_PACKET_BYTES {
         return false;
     }
     let eng = unsafe { &mut *engine };
     let raw = unsafe { slice::from_raw_parts(bytes, len) };
-    let Some(pkt) = DnvpPacket::from_bytes(raw) else {
-        return false;
+    let is_authenticated_v2 = eng.dnvp_secret.is_some();
+    let pkt = if let Some(secret) = eng.dnvp_secret.as_deref() {
+        let Some(verified) = DnvpPacket::from_signed_bytes(raw, secret) else {
+            return false;
+        };
+        verified
+    } else {
+        let Some(parsed) = DnvpPacket::from_bytes(raw) else {
+            return false;
+        };
+        parsed
     };
-    let was_live = eng.is_remote_live_at(now_sec);
-    if was_live
-        && let Some(prev_seq) = eng.last_remote_seq
-        && pkt.seq < prev_seq
-        && !(pkt.seq <= 32 && prev_seq > 64)
-        && prev_seq - pkt.seq < 256
-    {
-        return false;
+    if is_authenticated_v2 {
+        // Under authenticated DNVP v2, enforce strict monotonic sequence numbers across the entire
+        // pairing-key lifetime (including across >2.5s idle gaps) so captured signed packets cannot be replayed.
+        if let Some(prev_seq) = eng.last_remote_seq
+            && pkt.seq <= prev_seq
+        {
+            return false;
+        }
+    } else {
+        let was_live = eng.is_remote_live_at(now_sec);
+        if was_live
+            && let Some(prev_seq) = eng.last_remote_seq
+            && pkt.seq <= prev_seq
+            && !(pkt.seq <= 32 && prev_seq > 64)
+            && prev_seq - pkt.seq < 256
+        {
+            return false;
+        }
     }
     eng.last_remote_seq = Some(pkt.seq);
     eng.last_remote_at_sec = Some(if now_sec.is_finite() { now_sec } else { 0.0 });
@@ -799,14 +857,15 @@ pub unsafe extern "C" fn night_engine_set_field_resonance(
     eng.field_playing = playing;
 
     let now_us = sec_to_time_us(now_sec);
+    let valid_elapsed_us = if has_story_beat {
+        valid_bpm.and_then(|b| valid_story_elapsed_us(b, story_beat))
+    } else {
+        None
+    };
     if active
         && playing
-        && has_story_beat
-        && story_beat.is_finite()
-        && story_beat >= 0.0
-        && let Some(b) = valid_bpm
+        && let (Some(elapsed_us), Some(b)) = (valid_elapsed_us, valid_bpm)
     {
-        let elapsed_us = (story_beat * 60_000_000.0 / b).round() as i64;
         let implied = TimeUs(now_us.0.saturating_sub(elapsed_us));
         let bpm_changed = match prev_bpm {
             Some(pb) => (pb - b).abs() > 0.01,
@@ -814,11 +873,11 @@ pub unsafe extern "C" fn night_engine_set_field_resonance(
         };
         let drift_exceeded = eng
             .field_time_origin_us
-            .is_none_or(|cur| (cur.0 - implied.0).abs() > 25_000);
+            .is_none_or(|cur| cur.0.abs_diff(implied.0) > 25_000);
         if !was_playing || bpm_changed || drift_exceeded {
             eng.field_time_origin_us = Some(implied);
         }
-    } else if !playing || !active {
+    } else if !playing || !active || (has_story_beat && valid_elapsed_us.is_none()) {
         eng.field_time_origin_us = None;
     }
 }
@@ -845,7 +904,7 @@ pub unsafe extern "C" fn night_engine_trigger_field_cue(
         return;
     };
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed.len() > MAX_CUE_KIND_BYTES {
         return;
     }
     eng.field_cue = Some((trimmed.to_string(), sec_to_time_us(now_sec)));
@@ -948,7 +1007,7 @@ pub unsafe extern "C" fn night_engine_fill_pad_leds(
 
 /// # Safety
 /// `engine` and `out_dnvp` (>= `out_cap` writable bytes) must be valid non-null pointers.
-/// Returns `0` without writing if `out_cap < DNVP_PACKET_BYTES` (72 bytes).
+/// Returns `88` (`DNVP_SIGNED_PACKET_BYTES`) when a DNVP pairing secret is set, `72` (`DNVP_PACKET_BYTES`) otherwise, or `0` if `out_cap` is too small.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn night_engine_encode_dnvp(
     engine: *const NightVisionEngine,
@@ -957,18 +1016,34 @@ pub unsafe extern "C" fn night_engine_encode_dnvp(
     out_dnvp: *mut u8,
     out_cap: usize,
 ) -> usize {
-    if engine.is_null() || out_dnvp.is_null() || out_cap < DNVP_PACKET_BYTES {
+    if engine.is_null() || out_dnvp.is_null() {
         return 0;
     }
     let eng = unsafe { &*engine };
     let pat_idx = eng.pattern_bank.active_index().map(|i| i.min(254) as u8);
     let pkt =
         DnvpPacket::from_live_state(&eng.surface, &eng.cached_resonance, pat_idx, seq, flash_seq);
-    let bytes = pkt.to_bytes();
-    unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_dnvp, DNVP_PACKET_BYTES);
+    if let Some(secret) = eng.dnvp_secret.as_deref() {
+        if out_cap < DNVP_SIGNED_PACKET_BYTES {
+            return 0;
+        }
+        let Some(signed) = pkt.to_signed_bytes(secret) else {
+            return 0;
+        };
+        unsafe {
+            std::ptr::copy_nonoverlapping(signed.as_ptr(), out_dnvp, DNVP_SIGNED_PACKET_BYTES);
+        }
+        DNVP_SIGNED_PACKET_BYTES
+    } else {
+        if out_cap < DNVP_PACKET_BYTES {
+            return 0;
+        }
+        let bytes = pkt.to_bytes();
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_dnvp, DNVP_PACKET_BYTES);
+        }
+        DNVP_PACKET_BYTES
     }
-    DNVP_PACKET_BYTES
 }
 
 pub const NIGHT_GEAR_OUTCOME_SURFACE_CHANGED: u32 = 1 << 0;

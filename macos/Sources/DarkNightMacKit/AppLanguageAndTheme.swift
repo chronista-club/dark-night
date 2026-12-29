@@ -1,5 +1,5 @@
-// Action: mem_1CiDbnCiW33pxJQW5eHnut
-// 3言語基盤 (en [Default] / ja / de)・視距離ベースフォント・CreoUI 8テーマ注入
+// Action: mem_1CiDbnCiW33pxJQW5eHnut, mem_1CiUUHMrLzdykKhENDyDdy
+// 3言語基盤 (en [Default] / ja / de)・視距離ベースフォント・CreoUI v0.40 12テーマ (6ファミリー) 注入
 
 import CreoUI
 import SwiftUI
@@ -119,5 +119,29 @@ public final class DarkNightThemeStore: ObservableObject {
 
     private func persist() {
         UserDefaults.standard.set("\(family.rawValue)/\(appearance.rawValue)", forKey: defaultsKey)
+    }
+}
+
+public extension CreoThemeFamily {
+    /// CreoUI v0.40 全 6 ファミリー（12 テーマ）のメニュー表示順
+    static let orderedForMenu: [CreoThemeFamily] = [
+        .mint,
+        .sora,
+        .tale,
+        .ichimi,
+        .oldschool,
+        .contrast,
+    ]
+
+    /// CreoUI Design System 公式の Title Case 表示名（#278 Ichimi Bass 含む）
+    var displayTitle: String {
+        switch self {
+        case .mint: return "Mint"
+        case .sora: return "Sora"
+        case .tale: return "Tale"
+        case .ichimi: return "Ichimi Bass"
+        case .oldschool: return "Old School"
+        case .contrast: return "Contrast"
+        }
     }
 }

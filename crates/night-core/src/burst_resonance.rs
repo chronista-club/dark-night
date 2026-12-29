@@ -17,11 +17,18 @@ pub const TIMELINE_SLOT: &str = ".timeline";
 pub const PRESENCE_SLOT: &str = ".presence";
 
 pub const AUDIO_CHUNK_HEADER_LEN: usize = 32;
+pub const MAX_VALID_TIME_US: i64 = i64::MAX / 2;
+pub const MAX_CUE_KIND_BYTES: usize = 64;
+const MAX_FREE_TIME_JUMP_US: i64 = 32_400_000_000;
 const MICROS_PER_MINUTE: f64 = 60_000_000.0;
 const S24_SCALE: f64 = 8_388_608.0;
 const MAX_PENDING_UPDATES: usize = 512;
 const ENERGY_HOLD_SEC: f64 = 0.20;
 const ENERGY_DECAY_TAU_SEC: f64 = 0.25;
+
+pub fn is_sane_time_us(t: TimeUs) -> bool {
+    (0..=MAX_VALID_TIME_US).contains(&t.0)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BurstTempo {
@@ -53,7 +60,7 @@ pub struct BurstTimeline {
 
 impl BurstTimeline {
     pub fn is_valid(&self) -> bool {
-        self.tempo.is_none_or(|t| t.micros_per_beat > 0)
+        is_sane_time_us(self.time_origin_us) && self.tempo.is_none_or(|t| t.micros_per_beat > 0)
     }
 }
 
@@ -141,6 +148,58 @@ struct PcmEnergySample {
 }
 
 #[derive(Clone, Debug)]
+enum ParsedBurstPayload {
+    Energy { rms: f64, peak: f64 },
+    Pulse { bpm: Option<f64> },
+    Cue { kind: String },
+}
+
+#[derive(Clone, Debug)]
+struct PendingBurstUpdate {
+    rev: u64,
+    at_time_us: TimeUs,
+    payload: ParsedBurstPayload,
+}
+
+fn parse_tracked_burst_update(update: BurstSlotUpdate) -> Option<PendingBurstUpdate> {
+    if !is_sane_time_us(update.entry.at_time_us) {
+        return None;
+    }
+    let payload = match update.slot.as_str() {
+        ENERGY_SLOT => {
+            let parsed: WireEnergy = serde_json::from_value(update.entry.value).ok()?;
+            ParsedBurstPayload::Energy {
+                rms: clamp_unit(parsed.rms),
+                peak: clamp_unit(parsed.peak),
+            }
+        }
+        PULSE_SLOT => {
+            let parsed: WirePulse = serde_json::from_value(update.entry.value).ok()?;
+            let bpm = parsed
+                .bpm
+                .filter(|b| b.is_finite() && (1.0..=1_000.0).contains(b));
+            ParsedBurstPayload::Pulse { bpm }
+        }
+        CUE_SLOT => {
+            let parsed: WireCue = serde_json::from_value(update.entry.value).ok()?;
+            let trimmed = parsed.kind.trim();
+            if trimmed.is_empty() || trimmed.len() > MAX_CUE_KIND_BYTES {
+                return None;
+            }
+            ParsedBurstPayload::Cue {
+                kind: trimmed.to_string(),
+            }
+        }
+        _ => return None,
+    };
+    Some(PendingBurstUpdate {
+        rev: update.entry.rev,
+        at_time_us: update.entry.at_time_us,
+        payload,
+    })
+}
+
+#[derive(Clone, Debug)]
 pub struct TimedResonanceBuffer {
     timeline: BurstTimeline,
     timeline_rev: u64,
@@ -148,27 +207,41 @@ pub struct TimedResonanceBuffer {
     local_anchor_us: TimeUs,
     last_audio_seq: Option<u64>,
     last_pcm_energy: Option<PcmEnergySample>,
-    active: BTreeMap<String, BurstSlotValue>,
-    pending: Vec<BurstSlotUpdate>,
+    active_energy: Option<(u64, TimeUs, f64, f64)>,
+    active_pulse: Option<(u64, Option<f64>)>,
+    active_cue: Option<(u64, TimeUs, String)>,
+    pending: Vec<PendingBurstUpdate>,
 }
 
 impl TimedResonanceBuffer {
     pub fn new(timeline: BurstTimeline, local_now_us: TimeUs) -> Self {
+        let initial_origin = if is_sane_time_us(timeline.time_origin_us) {
+            timeline.time_origin_us
+        } else {
+            TimeUs(0)
+        };
+        let sanitized_timeline = BurstTimeline {
+            time_origin_us: initial_origin,
+            ..timeline
+        };
         Self {
-            timeline,
+            timeline: sanitized_timeline,
             timeline_rev: 0,
-            server_anchor_us: timeline.time_origin_us,
+            server_anchor_us: initial_origin,
             local_anchor_us: local_now_us,
             last_audio_seq: None,
             last_pcm_energy: None,
-            active: BTreeMap::new(),
+            active_energy: None,
+            active_pulse: None,
+            active_cue: None,
             pending: Vec::new(),
         }
     }
 
     pub fn playhead_at(&self, local_now_us: TimeUs) -> TimeUs {
         let elapsed = (i128::from(local_now_us.0) - i128::from(self.local_anchor_us.0)).max(0);
-        add_micros_clamped(self.server_anchor_us, elapsed)
+        let clamped = add_micros_clamped(self.server_anchor_us, elapsed);
+        TimeUs(clamped.0.max(0))
     }
 
     pub fn apply_snapshot(
@@ -177,20 +250,28 @@ impl TimedResonanceBuffer {
         history: Vec<BurstSlotUpdate>,
         local_now_us: TimeUs,
     ) {
-        if let Some(tl_entry) = slots.get(TIMELINE_SLOT) {
+        if let Some(tl_entry) = slots.get(TIMELINE_SLOT)
+            && is_sane_time_us(tl_entry.at_time_us)
+            && let Ok(parsed) = serde_json::from_value::<BurstTimeline>(tl_entry.value.clone())
+            && parsed.is_valid()
+        {
             self.timeline_rev = tl_entry.rev;
-            if let Ok(parsed) = serde_json::from_value::<BurstTimeline>(tl_entry.value.clone())
-                && parsed.is_valid()
-            {
-                self.timeline = parsed;
-            }
+            self.timeline = parsed;
         }
 
-        // Anchor initial playhead to max of timeline.time_origin_us and live telemetry slots (.energy / .pulse),
-        // without jumping ahead to future scheduled .cue slots!
+        // Anchor initial playhead to max of timeline.time_origin_us and sane live telemetry slots (.energy / .pulse),
+        // without jumping ahead to future scheduled .cue slots or extreme timestamps!
         let mut initial_anchor = self.timeline.time_origin_us;
         for (slot, entry) in &slots {
-            if (slot == ENERGY_SLOT || slot == PULSE_SLOT) && entry.at_time_us > initial_anchor {
+            if (slot == ENERGY_SLOT || slot == PULSE_SLOT)
+                && is_sane_time_us(entry.at_time_us)
+                && entry.at_time_us > initial_anchor
+                && entry
+                    .at_time_us
+                    .0
+                    .saturating_sub(self.timeline.time_origin_us.0)
+                    <= MAX_FREE_TIME_JUMP_US
+            {
                 initial_anchor = entry.at_time_us;
             }
         }
@@ -198,28 +279,25 @@ impl TimedResonanceBuffer {
         self.local_anchor_us = local_now_us;
 
         for (slot, entry) in slots {
-            if slot == PRESENCE_SLOT || slot == TIMELINE_SLOT {
-                continue;
+            if let Some(parsed) = parse_tracked_burst_update(BurstSlotUpdate { slot, entry }) {
+                self.push_pending(parsed);
             }
-            self.push_pending(BurstSlotUpdate { slot, entry });
         }
         for update in history {
-            if update.slot == PRESENCE_SLOT || update.slot == TIMELINE_SLOT {
-                continue;
+            if let Some(parsed) = parse_tracked_burst_update(update) {
+                self.push_pending(parsed);
             }
-            self.push_pending(update);
         }
         self.advance_to(initial_anchor);
     }
 
     pub fn schedule_update(&mut self, update: BurstSlotUpdate, local_now_us: TimeUs) {
-        if update.slot == PRESENCE_SLOT {
+        if update.slot == PRESENCE_SLOT || !is_sane_time_us(update.entry.at_time_us) {
             return;
         }
         if update.slot == TIMELINE_SLOT {
             if update.entry.rev > self.timeline_rev
-                && let Ok(parsed) =
-                    serde_json::from_value::<BurstTimeline>(update.entry.value.clone())
+                && let Ok(parsed) = serde_json::from_value::<BurstTimeline>(update.entry.value)
                 && parsed.is_valid()
             {
                 self.timeline = parsed;
@@ -232,24 +310,28 @@ impl TimedResonanceBuffer {
             return;
         }
 
-        // In Free-Time without audio chunks, keep clock aligned with live .energy/.pulse telemetry
-        if self.last_audio_seq.is_none()
-            && (update.slot == ENERGY_SLOT || update.slot == PULSE_SLOT)
-        {
+        let is_live_telemetry = update.slot == ENERGY_SLOT || update.slot == PULSE_SLOT;
+        let Some(parsed) = parse_tracked_burst_update(update) else {
+            return;
+        };
+
+        // In Free-Time without audio chunks, keep clock aligned with sane live .energy/.pulse telemetry
+        if self.last_audio_seq.is_none() && is_live_telemetry {
             let cur = self.playhead_at(local_now_us);
-            if update.entry.at_time_us > cur {
-                self.server_anchor_us = update.entry.at_time_us;
+            if parsed.at_time_us > cur
+                && parsed.at_time_us.0.saturating_sub(cur.0) <= MAX_FREE_TIME_JUMP_US
+            {
+                self.server_anchor_us = parsed.at_time_us;
                 self.local_anchor_us = local_now_us;
             }
         }
 
-        self.push_pending(update);
+        self.push_pending(parsed);
     }
 
-    fn push_pending(&mut self, update: BurstSlotUpdate) {
+    fn push_pending(&mut self, update: PendingBurstUpdate) {
         self.pending.push(update);
-        self.pending
-            .sort_by_key(|u| (u.entry.at_time_us, u.entry.rev));
+        self.pending.sort_by_key(|u| (u.at_time_us, u.rev));
         if self.pending.len() > MAX_PENDING_UPDATES {
             let excess = self.pending.len() - MAX_PENDING_UPDATES;
             self.pending.drain(0..excess);
@@ -262,6 +344,14 @@ impl TimedResonanceBuffer {
         }
         let seq = u64::from_le_bytes(data[0..8].try_into().unwrap());
         let begin_time_us = TimeUs(i64::from_le_bytes(data[8..16].try_into().unwrap()));
+        if !is_sane_time_us(begin_time_us) {
+            return false;
+        }
+        if let Some(prev_seq) = self.last_audio_seq
+            && seq <= prev_seq
+        {
+            return false;
+        }
         let num_frames = u16::from_le_bytes(data[24..26].try_into().unwrap()) as usize;
         let sample_rate = u32::from_le_bytes(data[26..30].try_into().unwrap());
         let channels = data[30] as usize;
@@ -287,19 +377,13 @@ impl TimedResonanceBuffer {
 
         let cur_playhead = self.playhead_at(local_now_us);
         let gap_us = (i128::from(begin_time_us.0) - i128::from(cur_playhead.0)).abs();
-        let should_anchor = match self.last_audio_seq {
-            None => true,
-            Some(prev_seq) => {
-                (seq > prev_seq && begin_time_us >= cur_playhead) || gap_us > 1_000_000
-            }
-        };
+        let should_anchor =
+            self.last_audio_seq.is_none() || begin_time_us >= cur_playhead || gap_us > 1_000_000;
         if should_anchor {
             self.server_anchor_us = begin_time_us;
             self.local_anchor_us = local_now_us;
         }
-        if self.last_audio_seq.is_none_or(|prev| seq > prev) || gap_us > 1_000_000 {
-            self.last_audio_seq = Some(seq);
-        }
+        self.last_audio_seq = Some(seq);
 
         let payload = &data[AUDIO_CHUNK_HEADER_LEN..];
         let mut sum_sq = 0.0_f64;
@@ -343,13 +427,30 @@ impl TimedResonanceBuffer {
     fn advance_to(&mut self, playhead_time_us: TimeUs) {
         let mut remaining = Vec::with_capacity(self.pending.len());
         for update in self.pending.drain(..) {
-            if update.entry.at_time_us <= playhead_time_us {
-                let newer = self
-                    .active
-                    .get(&update.slot)
-                    .is_none_or(|cur| update.entry.rev > cur.rev);
-                if newer {
-                    self.active.insert(update.slot, update.entry);
+            if update.at_time_us <= playhead_time_us {
+                match update.payload {
+                    ParsedBurstPayload::Energy { rms, peak } => {
+                        if self
+                            .active_energy
+                            .is_none_or(|(rev, _, _, _)| update.rev > rev)
+                        {
+                            self.active_energy = Some((update.rev, update.at_time_us, rms, peak));
+                        }
+                    }
+                    ParsedBurstPayload::Pulse { bpm } => {
+                        if self.active_pulse.is_none_or(|(rev, _)| update.rev > rev) {
+                            self.active_pulse = Some((update.rev, bpm));
+                        }
+                    }
+                    ParsedBurstPayload::Cue { kind } => {
+                        if self
+                            .active_cue
+                            .as_ref()
+                            .is_none_or(|(rev, _, _)| update.rev > *rev)
+                        {
+                            self.active_cue = Some((update.rev, update.at_time_us, kind));
+                        }
+                    }
                 }
             } else {
                 remaining.push(update);
@@ -362,13 +463,12 @@ impl TimedResonanceBuffer {
         let playhead = self.playhead_at(local_now_us);
         self.advance_to(playhead);
 
-        let slot_energy = self.active.get(ENERGY_SLOT).and_then(|entry| {
-            let parsed: WireEnergy = serde_json::from_value(entry.value.clone()).ok()?;
-            Some((
-                decay_energy(parsed.rms, entry.at_time_us, playhead),
-                decay_energy(parsed.peak, entry.at_time_us, playhead),
-                entry.at_time_us,
-            ))
+        let slot_energy = self.active_energy.map(|(_, at_us, rms, peak)| {
+            (
+                decay_energy(rms, at_us, playhead),
+                decay_energy(peak, at_us, playhead),
+                at_us,
+            )
         });
 
         let (energy_rms, energy_peak) = match (slot_energy, self.last_pcm_energy) {
@@ -391,21 +491,14 @@ impl TimedResonanceBuffer {
         };
 
         let pulse_bpm = self
-            .active
-            .get(PULSE_SLOT)
-            .and_then(|entry| serde_json::from_value::<WirePulse>(entry.value.clone()).ok())
-            .and_then(|p| p.bpm)
-            .filter(|b| b.is_finite() && (1.0..=1_000.0).contains(b))
+            .active_pulse
+            .and_then(|(_, bpm)| bpm)
             .or_else(|| self.timeline.tempo.and_then(|t| t.bpm()));
 
-        let (cue_kind, cue_at_time_us) = self
-            .active
-            .get(CUE_SLOT)
-            .and_then(|entry| {
-                let parsed: WireCue = serde_json::from_value(entry.value.clone()).ok()?;
-                Some((Some(parsed.kind), Some(entry.at_time_us)))
-            })
-            .unwrap_or((None, None));
+        let (cue_kind, cue_at_time_us) = match &self.active_cue {
+            Some((_, at_us, kind)) => (Some(kind.clone()), Some(*at_us)),
+            None => (None, None),
+        };
 
         ResonanceInput {
             time_origin_us: self.timeline.time_origin_us,

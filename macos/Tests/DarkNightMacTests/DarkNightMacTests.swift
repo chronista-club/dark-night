@@ -855,4 +855,62 @@ struct DarkNightMacTests {
 
         await appState.stopAndWait()
     }
+
+    // MARK: - CreoUI v0.40 (12 Themes Ichimi Bass + CUPillGroup) & F-20 Authenticated DNVP v2
+
+    @MainActor
+    @Test func reqCreoUiV040ThemesPillGroupAndAuthenticatedDnvpSync() async {
+        // 1. CreoUI 12 テーマ (6 ファミリー: Mint / Sora / Tale / Ichimi Bass / Old School / Contrast)
+        #expect(CreoTheme.all.count == 12)
+        #expect(CreoThemeFamily.orderedForMenu.count == 6)
+        #expect(CreoThemeFamily.ichimi.displayTitle == "Ichimi Bass")
+        #expect(CreoThemeFamily.oldschool.displayTitle == "Old School")
+
+        let store = DarkNightThemeStore()
+        let prevFamily = store.family
+        let prevApp = store.appearance
+        store.family = .ichimi
+        store.appearance = .dark
+        #expect(store.resolvedTheme.id == "ichimi-dark")
+        store.appearance = .light
+        #expect(store.resolvedTheme.id == "ichimi-light")
+        store.family = prevFamily
+        store.appearance = prevApp
+
+        // 2. Compose 上部カメラリグスイッチャの CUPillGroup レール構築と横断移動
+        let rails = ComposeSpatialOverviewBar.cameraRigPillRails()
+        #expect(rails.count == 1)
+        #expect(rails[0].items.count == 4)
+        #expect(CUPillGroupBehavior.nextEnabledID(in: rails, from: 0, delta: 1) == 1)
+        #expect(CUPillGroupBehavior.nextEnabledID(in: rails, from: 3, delta: 1) == 0)
+
+        // 3. F-20: DNVP HMAC-SHA256 共有鍵設定時は 88B (DNV\x02) 署名付きパケットを出力し、未署名・別鍵パケットを棄却する
+        let appState = DarkNightAppState(
+            fieldConfig: ClubFieldConfig(enabled: false, address: .defaultValue, target: .defaultHq)
+        )
+        appState.visionProSyncToken = ""
+        let unsigned72 = appState.engine.encodeDNVP(seq: 1, flashSeq: 0)
+        #expect(unsigned72?.count == NightEngineBridge.dnvpPacketBytes)
+
+        appState.visionProSyncToken = "bunker-vision-pair-2026"
+        let signed88 = appState.engine.encodeDNVP(seq: 2, flashSeq: 1)
+        #expect(signed88?.count == NightEngineBridge.dnvpSignedPacketBytes)
+        appState.visionProSyncToken = ""
+
+        let rx = NightEngineBridge()
+        #expect(rx.setDnvpSecret("bunker-vision-pair-2026"))
+        if let u72 = unsigned72 {
+            #expect(!rx.ingestDNVP(u72, nowSec: 1.0))
+        }
+        let wrongTx = NightEngineBridge()
+        _ = wrongTx.setDnvpSecret("wrong-token")
+        if let forged = wrongTx.encodeDNVP(seq: 999, flashSeq: 1) {
+            #expect(!rx.ingestDNVP(forged, nowSec: 1.1))
+        }
+        if let s88 = signed88 {
+            #expect(rx.ingestDNVP(s88, nowSec: 1.2))
+        }
+
+        await appState.stopAndWait()
+    }
 }

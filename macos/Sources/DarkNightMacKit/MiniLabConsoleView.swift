@@ -225,31 +225,28 @@ public struct ComposeSpatialOverviewBar: View {
         )
     }
 
+    public static func cameraRigPillRails() -> [CUPillGroupRail<Int>] {
+        let items = NightEngineBridge.cameraRigs.enumerated().map { idx, rig in
+            CUPillItem<Int>(
+                id: idx,
+                title: rig,
+                accessibilityTitle: "Camera \(rig)"
+            )
+        }
+        return [CUPillGroupRail(id: "camera-rigs", items: items)]
+    }
+
     private var cameraRigPillsRow: some View {
-        HStack(spacing: 4) {
-            ForEach(Array(NightEngineBridge.cameraRigs.enumerated()), id: \.offset) { idx, rig in
-                let active = appState.activeCameraIndex == idx
-                Button {
-                    appState.selectCameraIndex(idx)
-                } label: {
-                    Text(rig)
-                        .font(DarkNightFont.chipBold)
-                        .foregroundColor(active ? theme.brandSecondary : theme.textSecondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule().fill(active ? theme.brandPrimarySubtle : theme.surfaceBgSubtle)
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(
-                                active ? theme.brandSecondary : theme.surfaceBorder,
-                                lineWidth: 1
-                            )
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Camera \(rig)")
-                .accessibilityAddTraits(active ? .isSelected : [])
+        CUPillGroup(
+            rails: Self.cameraRigPillRails(),
+            activeID: appState.activeCameraIndex,
+            tone: .brand,
+            size: .s,
+            labelDisplay: .always,
+            allowsDeselection: false
+        ) { selected in
+            if let idx = selected {
+                appState.selectCameraIndex(idx)
             }
         }
     }

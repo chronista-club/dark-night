@@ -57,3 +57,4 @@ flowchart LR
 
 - 2026-12-03: M2-b 初版作成（`club-unison` QUIC 双方向共鳴ブリッジ設計）。
 - 2026-12-05: `club-unison` `v2.5.0`（既定 ECDSA P-384 証明書 ＋ 耐量子ハイブリッド鍵交換 `X25519MLKEM768`）へ依存更新（`mem_1ChhnvSfXMJhAQKmrjoP9Z`）。
+- 2026-12-29: L4 防御監査反映（`mem_1CiUUHMrLzdykKhENDyDdy`, F-16 — `TimedResonanceBuffer` の受理スロット allowlist 化とインジェスト時軽量構造体変換による 60fps JSON クローン廃止、`.cue` `kind <= 64B` 制限、極値 `TimeUs` および `seq <= prev_seq` チャンクによる時計汚染防止）。
