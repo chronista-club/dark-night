@@ -25,7 +25,7 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.music</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>DarkNight receives live LPD8 and FloorBurst spatial performance packets from your Mac.</string>
+	<string>DarkNight receives authenticated spatial performance sync packets from DarkNight on your Mac.</string>
 	<key>NSWorldSensingUsageDescription</key>
 	<string>DarkNight uses head pose tracking to anchor you 1:1 inside the subterranean bunker.</string>
 	<key>UIApplicationSceneManifest</key>

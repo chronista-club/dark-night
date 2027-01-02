@@ -14,7 +14,7 @@
 1. **起動直後の「静かな楽器の佇まい」の確立**:
    - 起動した瞬間に `showcase_32s.kdl` と擬似 124 BPM パルスが勝手に走り出す従来の挙動を改め、1stView（`Compose`）では静止した配線と `~hq` のライブ状態が静かに見える状態で演者を迎える。
 2. **`Ladyland` と同型の 5 動詞ステージによる認知コストゼロの往復**:
-   - 音（1〜4人目：`Ladyland`）と空間（5人目：`DarkNight`）で演者の制作・演奏フェーズは同型であるため、左 `CURail` の 5 動詞（`Compose → Play → Mix → Edit → Produce`）および VP 方式のステージ専用目次 `L-Peek`・演奏ロック規律を `Ladyland` と統一する。
+   - 音の楽器（`Ladyland`）と空間演奏の楽器（`DarkNight`: Field Synthesizer — Spatial Performance Instrument）で演者の制作・実演フェーズは同型であるため、左 `CURail` の 5 動詞（`Compose → Play → Mix → Edit → Produce`）および VP 方式のステージ専用目次 `L-Peek`・演奏ロック規律を `Ladyland` と統一する。
 3. **外部拡張性を備えた「構図 X」直交 Node Flow と `club-field` Principal 同期**:
    - `DarkNight` を音の従属ビジュアライザにせず、左列に `DarkNight` 自身の空間ソース群（`Ceiling Grid` / `Floor & Fog` / `Pattern` / `Camera Rig`）、右端に `FIELD ~hq`（そこへ `Ladyland` の `Sound 4 Stems` 等の外部ピアが対等に合流する構図 X）を据えることで、将来の新規空間リグ追加や異種ピア合流を破綻なく受け止める。
 

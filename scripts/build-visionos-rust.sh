@@ -44,13 +44,13 @@ echo "[2/5] Generating visionOS 3-layer AppIcon.solidimagestack..."
 swift "${ROOT_DIR}/scripts/make-appicon.swift" visionos "${ASSETS_DIR}"
 
 echo "[3/5] Cross-compiling night-ffi (Luau + night-core) for aarch64-apple-visionos-sim..."
-XROS_DEPLOYMENT_TARGET=26.0 CARGO_TARGET_DIR="${TARGET_DIR}" cargo +nightly build --release -p night-ffi \
+XROS_DEPLOYMENT_TARGET=26.0 CARGO_TARGET_DIR="${TARGET_DIR}" RUSTUP_TOOLCHAIN=nightly cargo build --release -p night-ffi \
   --target aarch64-apple-visionos-sim \
   -Z build-std=std,panic_abort
 cp "${TARGET_DIR}/aarch64-apple-visionos-sim/release/libnight_ffi.a" "${LIB_SIM_DIR}/libnight_ffi.a"
 
 echo "[4/5] Cross-compiling night-ffi (Luau + night-core) for aarch64-apple-visionos (device)..."
-XROS_DEPLOYMENT_TARGET=26.0 CARGO_TARGET_DIR="${TARGET_DIR}" cargo +nightly build --release -p night-ffi \
+XROS_DEPLOYMENT_TARGET=26.0 CARGO_TARGET_DIR="${TARGET_DIR}" RUSTUP_TOOLCHAIN=nightly cargo build --release -p night-ffi \
   --target aarch64-apple-visionos \
   -Z build-std=std,panic_abort
 cp "${TARGET_DIR}/aarch64-apple-visionos/release/libnight_ffi.a" "${LIB_DEV_DIR}/libnight_ffi.a"

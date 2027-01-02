@@ -41,7 +41,7 @@ targets:
           UIApplicationSupportsMultipleScenes: true
           UISceneConfigurations: {}
         NSWorldSensingUsageDescription: "DarkNight uses head pose tracking to anchor you 1:1 inside the subterranean bunker."
-        NSLocalNetworkUsageDescription: "DarkNight receives live LPD8 and FloorBurst spatial performance packets from your Mac."
+        NSLocalNetworkUsageDescription: "DarkNight receives authenticated spatial performance sync packets from DarkNight on your Mac."
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "7"

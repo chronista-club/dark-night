@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "DarkNight — 5人目のバンドメンバーのための空間演奏楽器"
+description = "DarkNight — Field Synthesizer — Spatial Performance Instrument"
 
 [[bin]]
 name = "dark-night"

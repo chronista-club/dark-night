@@ -101,6 +101,10 @@ macOS App Sandbox 有効時、`$HOME` は `~/Library/Containers/tech.anycreative
   - `StoryRecorder` の出力先（`[G]` キー）をバンドル内に解決すると Sandbox 拒否または署名破損を招く。必ずコンテナ内の `Application Support` またはユーザー指定パスへ逃がす。
 - **日常の `--reinstall` ビルドで無条件に Sandbox コンテナへ閉じ込めてはいけない**:
   - `lnx-server` 側がまだ Group Container 対応前のローカル開発中、`DarkNight.app` だけ Sandbox 化すると `~/Library/Application Support/tech.anycreative.lnx-server/endpoint.json` が読めなくなる。ローカル既定ビルドは非 Sandbox とし、`--sandbox` / `--mas` / `--testflight` で明示的に Sandbox 化する（`mem_1ChjK5XawJnDTwUYUY7sL2` 裁定 1 準拠）。
+- **`--mas` / `--testflight` バンドルの `Contents/MacOS/` に GUI から未使用の補助実行バイナリ（`dark-night-cli`）を混入させてはいけない**:
+  - `com.apple.security.inherit` を持たない補助 Mach-O バイナリを `Contents/MacOS/` に同梱して `MAS_ENTITLEMENTS` で署名すると App Store Connect のバイナリ検証（`ITMS-90259` / `ITMS-90296`）で拒否される原因になる。`MAS=1` 時は `Contents/MacOS/dark-night` 単一バイナリのみをパッケージし、`--install` / `--reinstall` / `--dist` との併用も引数検査で即座に拒否（`exit 2`）する。
+- **`scripts/build-visionos-rust.sh` で `cargo +nightly` 引数記法に依存してはいけない**:
+  - `mise`（`mbx` cargo ラッパ）環境では子プロセス `cargo metadata` 実行時に先頭 `+nightly` 引数が剥がれて `-Z build-std` が `stable` で失敗するため、子プロセスへ確実に継承される環境変数 `RUSTUP_TOOLCHAIN=nightly` を指定する。
 
 ## Status log
 
@@ -109,3 +113,4 @@ macOS App Sandbox 有効時、`$HOME` は `~/Library/Containers/tech.anycreative
 - 2026-12-06: 1 App Store Connect 枠同居（Universal App）裁定により、visionOS 版も `tech.anycreative.darknight` に統一（`mem_1Chjis8nhMCMr5aayi9WHm`）。
 - 2026-12-06: `lnx v0.4.0` 正式タグ追従（`server/endpoint.json` 候補追加）および App ID `6843615114` への `asc builds upload` 対応（`mem_1ChkFvTKrvDQuqoTk7D3yM`）。
 - 2026-12-14: `scripts/make-appicon.swift repo-icon` によるフルブリード合成 Repo アイコン `assets/app-icon.png` 生成と Vantage Point マニフェスト `.vp.kdl`（`name "DarkNight"`）を追加（`mem_1Ci11E57CGBZst5988BoQ4`）。
+- 2027-01-02: `--mas` / `--testflight` 単一実行バイナリ化（`dark-night-cli` 非同梱・競合フラグ `exit 2` 拒否）、`build-visionos-rust.sh` の `RUSTUP_TOOLCHAIN=nightly` 継承化、および `Field Synthesizer — Spatial Performance Instrument` 定義反映（`mem_1CidkSbeDsgWfrrZej15xB`, `mem_1CideU52a2ENKrXMD23Y8D`）。
