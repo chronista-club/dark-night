@@ -6,7 +6,7 @@
 
 ## Abstract
 
-`DarkNight` を「5人目のバンドメンバー」として `floor-burst`（`club.chronista.floor_burst` QUIC プロトコル、既定 `127.0.0.1:7880`）へ双方向接続する。
+`DarkNight`（Field Synthesizer — Spatial Performance Instrument）を `floor-burst`（`club.chronista.floor_burst` QUIC プロトコル、既定 `127.0.0.1:7880`）へ双方向接続する。
 `Ladyland` や `floor-burst feed` から流れる実時間 `TimeUs` の音声チャンクと共鳴シグナル（`.energy` / `.pulse` / `.cue`）をスピーカー無音のままマイクロ秒精度で購読して地下要塞の光・床反射・ヘイズ・カメラ呼吸を共鳴させるとともに、`DarkNight` で演奏したカメラカット・空間照明・アイコンタクト `.cue`（`P7` パッド / `C` キー）を `FeedState` で `floor-burst` の場へ送出する。
 
 ## Motivation

@@ -1,12 +1,12 @@
-# 01. DarkNight — 空間演奏楽器のコア構想とアーキテクチャ境界
+# 01. DarkNight — Field Synthesizer — Spatial Performance Instrument のコア構想とアーキテクチャ境界
 
 > **Status**: Active
-> **Related**: `mem_1Chc3HsctsjmX6XCEP4om1`, `mem_1Chc2LeUbgKnpuJuTPTF3C`, `mem_1ChcmMvzK86bmebbmYkUvZ`, `mem_1ChcmjBajKJAQLnnTaUdYB`
+> **Related**: `mem_1CideU52a2ENKrXMD23Y8D`, `mem_1Chc3HsctsjmX6XCEP4om1`, `mem_1Chc2LeUbgKnpuJuTPTF3C`, `mem_1ChcmMvzK86bmebbmYkUvZ`, `mem_1ChcmjBajKJAQLnnTaUdYB`
 > **対象**: `clubs/bunker.kdl`, `crates/night-core`, `crates/night-rhi`, `crates/night-graph`, `crates/dark-night`
 
 ## Abstract
 
-`DarkNight`（`dark-night`）は、`floor-burst` の空間（Field / Club）において「5人目のバンドメンバー」が 24-bit / 48kHz の生音と気配（`.energy` / `.pulse` / `.cue`）を感じ取りながら、光・闇・建築空間・カメラ・シェーダを即興演奏するための**空間演奏楽器**である。
+`DarkNight`（`dark-night`）は **Field Synthesizer — Spatial Performance Instrument**（フィールド・シンセサイザー ―― 空間演奏の楽器）である。`club-field`（`~hq`）や `floor-burst` の場（Field / Club）において、生音と気配（`sound.*` / `.energy` / `.pulse` / `.cue`）を感じ取りながら、光・闇・建築空間・カメラ・シェーダをライブに実演する。
 表現の自由度と将来の拡張性に一切の天井を作らないため、WebGPU 最大公約数のラッパーに依存せず、**Pure Rust の Render Graph + 薄い自前 RHI（生 Metal / 生 Vulkan / 将来 WebGPU）× Khronos Slang シェーダ**を中核に据える。
 
 ## Motivation
@@ -65,3 +65,4 @@
 ## Status log
 
 - 2026-12-02: M0 初版 Draft 作成（`mem_1ChcmMvzK86bmebbmYkUvZ` の設計裁定に基づく初期仕様定義）。
+- 2027-01-02: カテゴリ `Field Synthesizer` × 立ち位置 `Spatial Performance Instrument` の 2 層定義を反映し、編成人数を限定する「5人目の〜」表記を一般定義から撤去（`mem_1CideU52a2ENKrXMD23Y8D`）。

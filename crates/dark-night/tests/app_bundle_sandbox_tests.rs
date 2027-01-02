@@ -343,3 +343,135 @@ fn vp_repo_manifest_declares_club_field_chains_and_field_ctl_dispatches_safely()
         .expect("invoke field-ctl.sh invalid");
     assert_eq!(bad_status.code(), Some(2));
 }
+
+#[test]
+fn req_mas_004_testflight_scripts_and_field_synthesizer_identity_contracts_hold() {
+    use std::process::Command;
+
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root")
+        .to_path_buf();
+
+    // 1. visionOS Rust build script must propagate nightly via RUSTUP_TOOLCHAIN env on BOTH
+    // simulator and device `-Z build-std` invocations (not `cargo +nightly`).
+    let vision_script = std::fs::read_to_string(repo_root.join("scripts/build-visionos-rust.sh"))
+        .expect("read scripts/build-visionos-rust.sh");
+    assert_eq!(
+        vision_script
+            .matches("RUSTUP_TOOLCHAIN=nightly cargo build")
+            .count(),
+        2,
+        "build-visionos-rust.sh must set RUSTUP_TOOLCHAIN=nightly cargo build for both sim and device"
+    );
+    assert!(
+        !vision_script.contains("cargo +nightly"),
+        "build-visionos-rust.sh must not rely on `cargo +nightly` arg stripped by mbx"
+    );
+
+    // 2. macOS MAS/TestFlight script must reject conflicting (--mas | --testflight) +
+    // (--reinstall | --install | --run | --dist) flags upfront (exit 2) regardless of arg order,
+    // and guard CLI_BINARY build/copy/signing exclusively under non-MAS branches.
+    let build_app_path = repo_root.join("scripts/build-app.sh");
+    for mas_flag in ["--mas", "--testflight"] {
+        for conflict in ["--reinstall", "--install", "--run", "--dist"] {
+            for args in [[mas_flag, conflict], [conflict, mas_flag]] {
+                let out = Command::new("bash")
+                    .arg(&build_app_path)
+                    .args(args)
+                    .output()
+                    .expect("invoke build-app.sh conflict check");
+                assert_eq!(
+                    out.status.code(),
+                    Some(2),
+                    "build-app.sh {:?} must fail fast with exit 2",
+                    args
+                );
+            }
+        }
+    }
+    let unknown_out = Command::new("bash")
+        .arg(&build_app_path)
+        .arg("--unknown-flag")
+        .output()
+        .expect("invoke build-app.sh unknown flag");
+    assert_eq!(unknown_out.status.code(), Some(2));
+
+    let build_app_src = std::fs::read_to_string(&build_app_path).expect("read build-app.sh");
+    assert!(
+        build_app_src.contains(
+            "if [ \"$MAS\" = \"1\" ]; then\n    MACOSX_DEPLOYMENT_TARGET=15.0 CARGO_TARGET_DIR=\"${TARGET_DIR}\" cargo build --release -p night-ffi\nelse\n    MACOSX_DEPLOYMENT_TARGET=15.0 CARGO_TARGET_DIR=\"${TARGET_DIR}\" cargo build --release -p night-ffi -p dark-night"
+        ),
+        "MAS=1 build must compile only night-ffi while non-MAS compiles night-ffi and dark-night CLI"
+    );
+    assert!(
+        build_app_src.contains(
+            "if [ \"$MAS\" != \"1\" ]; then\n    cp \"${CLI_BINARY}\" \"${CONTENTS}/MacOS/dark-night-cli\"\n    chmod +x \"${CONTENTS}/MacOS/dark-night-cli\"\nfi"
+        ),
+        "dark-night-cli bundle copy must be guarded strictly by `if [ \"$MAS\" != \"1\" ]; then`"
+    );
+    assert_eq!(
+        build_app_src
+            .matches("${CONTENTS}/MacOS/dark-night-cli")
+            .count(),
+        4,
+        "dark-night-cli must only appear in non-MAS copy/chmod + Developer-ID/ad-hoc codesign paths"
+    );
+    assert!(
+        !build_app_src
+            .contains("--sign \"${MAS_APP_IDENTITY}\" \"${CONTENTS}/MacOS/dark-night-cli\""),
+        "MAS/TestFlight bundle must not MAS-sign unused auxiliary dark-night-cli executable"
+    );
+    assert_eq!(
+        build_app_src
+            .matches("${ENT_ARGS[@]+\"${ENT_ARGS[@]}\"}")
+            .count(),
+        6,
+        "build-app.sh must expand ENT_ARGS safely under macOS /bin/bash 3.2 `set -u`"
+    );
+
+    // 3. Canonical identity ("Field Synthesizer — Spatial Performance Instrument"), single-article EN prose,
+    // zero fixed band-size wording in general definitions, and visionOS Info.plist / project.yml sync.
+    for rel in [
+        "README.md",
+        "AGENTS.md",
+        "crates/dark-night/Cargo.toml",
+        "docs/spec/01-dark-night.md",
+        "docs/spec/04-floor-burst-resonance.md",
+        "docs/spec/12-shin-main-window-and-stages.md",
+    ] {
+        let text = std::fs::read_to_string(repo_root.join(rel)).expect(rel);
+        assert!(
+            text.contains("Field Synthesizer — Spatial Performance Instrument"),
+            "{rel} must declare canonical nameplate `Field Synthesizer — Spatial Performance Instrument`"
+        );
+        assert!(
+            !text.contains("Field Synthesizer / Spatial Performance Instrument"),
+            "{rel} must not use slash-separated nameplate variant"
+        );
+        assert!(
+            !text.contains("5人目のバンドメンバー"),
+            "{rel} must not hardcode 4-piece band size ('5人目のバンドメンバー') in general definition"
+        );
+    }
+    let readme = std::fs::read_to_string(repo_root.join("README.md")).expect("README.md");
+    assert!(
+        readme.contains(
+            "DarkNight is a field synthesizer and spatial performance instrument for playing light, shadow, and architecture live."
+        ),
+        "README.md must carry the canonical single-article English 1st sentence"
+    );
+
+    let vision_yml = std::fs::read_to_string(repo_root.join("visionos/project.yml"))
+        .expect("visionos/project.yml");
+    let vision_plist =
+        std::fs::read_to_string(repo_root.join("visionos/DarkNightVision/Info.plist"))
+            .expect("visionos/DarkNightVision/Info.plist");
+    let expected_vision_net_desc = "DarkNight receives authenticated spatial performance sync packets from DarkNight on your Mac.";
+    assert!(
+        vision_yml.contains(expected_vision_net_desc)
+            && vision_plist.contains(expected_vision_net_desc),
+        "visionos/project.yml and visionos/DarkNightVision/Info.plist must share identical NSLocalNetworkUsageDescription"
+    );
+}

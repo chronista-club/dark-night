@@ -1,13 +1,17 @@
 # DarkNight (`dark-night`)
 
+**Field Synthesizer — Spatial Performance Instrument**
+
 > *Do not go gentle into that good night,*  
 > *Rage, rage against the dying of the light.*
 >
 > — Dedicated to Sir Michael Caine (2026-12-02)
 
-**DarkNight** は、[`floor-burst`](https://github.com/chronista-club/floor-burst) の空間（Club / Field）において、「5人目のバンドメンバー」が音の気配を感じながら **光・影・建築空間・カメラ・Metal シェーダを即興演奏するための空間演奏アプリ** です。
+*DarkNight is a field synthesizer and spatial performance instrument for playing light, shadow, and architecture live.*
 
-音の楽器である [`ladyland`](https://github.com/chronista-club/ladyland) と対をなし、機械的な固定 BPM クロックによる主従ではなく、実時間（`TimeUs`）の上で流れてくる 24-bit / 48kHz の生音と気配（`.energy` / `.pulse` / `.cue`）に共鳴して、二度と同じ夜にならない唯一無二の空間を立ち上げます。
+**DarkNight** はフィールド・シンセサイザー ―― [`club-field`](https://github.com/chronista-club/club-field)（`~hq`）や [`floor-burst`](https://github.com/chronista-club/floor-burst) の場（Field / Club）において、音の気配を感じながら **光・影・建築空間・カメラ・Metal シェーダをライブに実演する、空間演奏の楽器（Spatial Performance Instrument）** です。
+
+音の楽器である [`ladyland`](https://github.com/chronista-club/ladyland) と対をなし、ソロからデュオ・バンド・インスタレーションまであらゆる編成で、機械的な固定 BPM クロックによる主従ではなく実時間（`TimeUs`）の上で流れてくる生音と気配（`sound.*` / `.energy` / `.pulse` / `.cue`）に共鳴して、二度と同じ夜にならない唯一無二の空間を立ち上げます。
 
 ---
 
@@ -23,7 +27,7 @@
 
 | レポ | 役割 |
 |---|---|
-| **[`dark-night`](https://github.com/chronista-club/dark-night)（このレポ）** | **空間の楽器（5人目のバンドメンバー）**。音と気配を感じ取り、光・空間・カメラ・シェーダをライブ演奏して `floor-burst` へ送る |
+| **[`dark-night`](https://github.com/chronista-club/dark-night)（このレポ）** | **Field Synthesizer — Spatial Performance Instrument**。音と気配を感じ取り、パッチング（Node Flow）と物理コントローラ（MiniLab mkII / LPD8）で光・空間・カメラ・シェーダをライブ実演して `club-field` / `floor-burst` へ送る |
 | [`ladyland`](https://github.com/chronista-club/ladyland) | **音の楽器・制作スタジオ**。64-Track AUv3・ミキサー・`story.kdl` を演奏し、24-bit / 48kHz の音と気配を `floor-burst` へ送る |
 | [`floor-burst`](https://github.com/chronista-club/floor-burst) | **母艦（場・空気）**。実時間 `TimeUs` の上で 24-bit / 48kHz Audio と空間状態を無欠落・完全同期で中継し、観客（Mac / Vision Pro Viewer）が飛び込むハコ |
 | [`lnx`](https://github.com/chronista-club/lnx) | **物理機材ルーティング基盤**。MIDI コントローラ（ROTO / X-Touch / LPD8 / Keystage 等）の所有権を `ladyland` と `dark-night` へ動的に振り分ける |
